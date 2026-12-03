@@ -363,6 +363,9 @@ def test_song_patch_does_not_hide_unfinished_membership_and_provenance(settings,
             failed.append(True)
             raise HubError("evidence failed after songs")
         for row in rows:
+            if table == "provenance" and row["id"].startswith("spotify-like:"):
+                if (row["from_kind"], row["from_ref"]) != ("like", "liked"):
+                    raise HubError("catalog rejected the saved-track origin")
             existing = next((r for r in hub.tables[table] if r["id"] == row["id"]), None)
             if existing is None:
                 hub.tables[table].append(dict(row))
@@ -374,7 +377,10 @@ def test_song_patch_does_not_hide_unfinished_membership_and_provenance(settings,
     with pytest.raises(HubError):
         quick_likes.run(settings, spotify=sp, hub=hub, now=NOW)
     assert quick_likes.run(settings, spotify=sp, hub=hub, now=NOW)["completed"] == 1
-    assert any(r.get("from_kind") == "spotify_like" for r in hub.tables["provenance"])
+    event = next(r for r in hub.tables["provenance"] if r["id"].startswith("spotify-like:"))
+    assert (event["from_kind"], event["from_ref"]) == ("like", "liked")
+    assert event["detail"]["source_archive"].startswith("raw/spotify-pull/quick-likes/")
+    assert event["detail"]["source_locator"] == "/page/items/0"
     assert len([c for c in sp.calls if c[0] == "add"]) == 1
 
 

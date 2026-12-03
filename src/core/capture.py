@@ -209,6 +209,7 @@ def capture(
                             "source": "spotify_like",
                             "liked_at": liked_at,
                             "source_ref": like_source_ref,
+                            "source_archive": like_source_ref or source_ref,
                             "source_locator": like_locator,
                         }
                         if liked_at
@@ -335,8 +336,8 @@ def capture(
                 "id": f"spotify-like:{payload['capture_id']}:{isrc}"
                 if liked_at
                 else f"shazam:{ref}:{isrc}",
-                "from_kind": "spotify_like" if liked_at else "shazam",
-                "from_ref": (like_source_ref or source_ref) if liked_at else ref,
+                "from_kind": "like" if liked_at else "shazam",
+                "from_ref": "liked" if liked_at else ref,
                 "to_kind": "songs",
                 "to_ref": isrc,
                 "rel": "imported_from",
@@ -346,6 +347,7 @@ def capture(
                     **(
                         {
                             "liked_at": liked_at,
+                            "source_archive": like_source_ref or source_ref,
                             "source_locator": like_locator,
                             "capture_archive": source_ref,
                         }
