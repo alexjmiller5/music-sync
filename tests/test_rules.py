@@ -291,3 +291,35 @@ def test_describe_shared_predicate():
         rules.describe({"v": 1, "matches_rule_ids_any": ["RAP"]}, "d")
         == "smart · matches: RAP · synced d"
     )
+
+
+def test_exact_genre_tag_branch_does_not_include_substrings():
+    mirror = make_mirror()
+    mirror.songs["D"].mb_tags = ["trap"]
+    mirror.songs["E"].mb_tags = ["rap"]
+    mirror.playlists["R"].rule = {
+        "v": 1,
+        "genre_any": {"deezer": ["Rap/Hip Hop"], "mb_tags_exact": ["rap"]},
+    }
+    assert rules.evaluate(mirror, IDS)["R"] == {"A", "B", "E"}
+
+
+def test_shazam_view_can_include_unliked_captures_only():
+    mirror = make_mirror()
+    mirror.captures.update({("A", "shazam"), ("C", "shazam")})
+    mirror.playlists["R"].rule = {"v": 1, "captured_by": "shazam", "include_unliked": True}
+    assert rules.evaluate(mirror, IDS)["R"] == {"A", "C"}
+    with pytest.raises(rules.RuleError):
+        rules.validate({"v": 1, "include_unliked": True})
+
+
+def test_genre_rule_can_include_curated_seed_membership():
+    mirror = make_mirror()
+    mirror.songs["D"].mb_tags = ["spanish"]
+    mirror.memberships[("PF", "E")] = Membership("PF", "E", "t", "date")
+    mirror.playlists["R"].rule = {
+        "v": 1,
+        "genre_any": {"mb_tags_exact": ["spanish"], "playlist_ids": ["PF"]},
+        "not_isrcs": ["a"],
+    }
+    assert rules.evaluate(mirror, IDS)["R"] == {"D", "E"}

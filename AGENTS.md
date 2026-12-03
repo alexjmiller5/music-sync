@@ -283,6 +283,10 @@ runs in tests, locally, or on any future platform.
   removed from New songs (tombstoned inbox membership) stays out until it comes
   your way after that. A capture inserts at its listening-time position and trims
   by time; the next reconcile settles the exact order.
+- Smart rules can combine exact MusicBrainz tags and curated playlist
+  membership with the other `genre_any` alternatives. Rule-specific
+  recording exclusions use `not_isrcs`. A Shazam rule can opt in to
+  unliked recordings with `include_unliked`. This changes membership only.
 - **Smart playlist order**: every smart playlist is ordered newest first by the
   same came-your-way time as New songs (`new_songs.order`, curated_at applied);
   songs without one follow, newest `first_seen` first, then ISRC. Membership

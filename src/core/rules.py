@@ -23,12 +23,14 @@ KEYS = {
     "in_playlist_ids_any",
     "not_in_playlist_ids",
     "captured_by",
+    "include_unliked",
+    "not_isrcs",
     "liked_after",
     "latest_likes",
     "matches_rule_ids_any",
     "not_matches_rule_ids",
 }
-GENRE_KEYS = {"deezer", "mb_tags_contain"}
+GENRE_KEYS = {"deezer", "mb_tags_contain", "mb_tags_exact", "playlist_ids"}
 CAPTURE_KINDS = {"shazam", "playlist", "like"}
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
@@ -52,7 +54,12 @@ def validate(rule: dict) -> None:
         type(rule["latest_likes"]) is int and rule["latest_likes"] > 0
     ):
         raise RuleError("latest_likes: positive integer required")
+    if "include_unliked" in rule and (
+        type(rule["include_unliked"]) is not bool or rule.get("captured_by") != "shazam"
+    ):
+        raise RuleError("include_unliked: boolean for a Shazam rule")
     for k in (
+        "not_isrcs",
         "deezer_genres_any",
         "mb_tags_any",
         "in_playlist_any",
@@ -67,7 +74,7 @@ def validate(rule: dict) -> None:
     if "genre_any" in rule:
         g = rule["genre_any"]
         if not isinstance(g, dict) or not g or set(g) - GENRE_KEYS:
-            raise RuleError("genre_any: object with deezer / mb_tags_contain")
+            raise RuleError(f"genre_any: object with keys from {sorted(GENRE_KEYS)}")
         for k, v in g.items():
             _str_list(v, f"genre_any.{k}")
     if "first_year" in rule:
@@ -106,7 +113,7 @@ def _pid(name: str, playlist_ids: dict[str, str]) -> str:
     return _q(playlist_ids[name])
 
 
-def _genre_sql(g: dict) -> str:
+def _genre_sql(g: dict, known_ids: set[str]) -> str:
     """Deezer genre equals one listed, or a MusicBrainz tag contains one listed (any case)."""
     any_ = []
     if "deezer" in g:
@@ -119,7 +126,27 @@ def _genre_sql(g: dict) -> str:
             "EXISTS (SELECT 1 FROM json_each(s.mb_tags) WHERE %s)"
             % " OR ".join(f"instr(lower(value), {_q(t.lower())}) > 0" for t in g["mb_tags_contain"])
         )
+    if "mb_tags_exact" in g:
+        any_.append(_mb_exact_sql(g["mb_tags_exact"]))
+    if "playlist_ids" in g:
+        any_.append(_playlist_sql(g["playlist_ids"], known_ids))
     return "(" + " OR ".join(any_) + ")"
+
+
+def _mb_exact_sql(tags):
+    values = ",".join(_q(tag.lower()) for tag in tags)
+    return f"EXISTS (SELECT 1 FROM json_each(s.mb_tags) WHERE value IN ({values}))"
+
+
+def _playlist_sql(ids, known_ids):
+    missing = set(ids) - known_ids
+    if missing:
+        raise RuleError(f"unknown playlist ID: {', '.join(sorted(missing))}")
+    values = ",".join(_q(pid) for pid in ids)
+    return (
+        "EXISTS (SELECT 1 FROM playlist_songs ps WHERE ps.isrc = s.id "
+        f"AND ps.deleted_at IS NULL AND ps.playlist_id IN ({values}))"
+    )
 
 
 def to_sql(
@@ -153,26 +180,19 @@ def to_sql(
             parts.append(f"{prefix}(" + " OR ".join(subs) + ")")
     for key, prefix in (("in_playlist_ids_any", ""), ("not_in_playlist_ids", "NOT ")):
         if key in rule:
-            missing = set(rule[key]) - known_ids
-            if missing:
-                raise RuleError(f"unknown playlist ID: {', '.join(sorted(missing))}")
-            parts.append(
-                f"{prefix}EXISTS (SELECT 1 FROM playlist_songs ps WHERE ps.isrc = s.id "
-                "AND ps.deleted_at IS NULL AND ps.playlist_id IN (%s))"
-                % ",".join(_q(pid) for pid in rule[key])
-            )
+            parts.append(f"{prefix}{_playlist_sql(rule[key], known_ids)}")
+    if "not_isrcs" in rule:
+        excluded = ",".join(_q(isrc.upper()) for isrc in rule["not_isrcs"])
+        parts.append(f"upper(s.id) NOT IN ({excluded})")
     if "deezer_genres_any" in rule:
         parts.append(
             "EXISTS (SELECT 1 FROM json_each(s.deezer_genres) WHERE value IN (%s))"
             % ",".join(_q(g) for g in rule["deezer_genres_any"])
         )
     if "genre_any" in rule:
-        parts.append(_genre_sql(rule["genre_any"]))
+        parts.append(_genre_sql(rule["genre_any"], known_ids))
     if "mb_tags_any" in rule:
-        parts.append(
-            "EXISTS (SELECT 1 FROM json_each(s.mb_tags) WHERE value IN (%s))"
-            % ",".join(_q(t.lower()) for t in rule["mb_tags_any"])
-        )
+        parts.append(_mb_exact_sql(rule["mb_tags_any"]))
     if "first_year" in rule:
         fy = rule["first_year"]
         if "lt" in fy:
@@ -228,6 +248,12 @@ def describe(rule: dict, synced: str, playlist_names: dict[str, str] | None = No
         text = [", ".join(g["deezer"])] if "deezer" in g else []
         if "mb_tags_contain" in g:
             text.append("tags containing " + ", ".join(g["mb_tags_contain"]))
+        if "mb_tags_exact" in g:
+            text.append("tags " + ", ".join(g["mb_tags_exact"]))
+        if "playlist_ids" in g:
+            text.append(
+                "in " + ", ".join((playlist_names or {}).get(pid, pid) for pid in g["playlist_ids"])
+            )
         seg.append("genre: " + " or ".join(text))
     if "mb_tags_any" in rule:
         seg.append("tags: " + ", ".join(rule["mb_tags_any"]))
@@ -250,6 +276,8 @@ def describe(rule: dict, synced: str, playlist_names: dict[str, str] | None = No
                 rule["captured_by"]
             ]
         )
+    if rule.get("include_unliked"):
+        seg.append("includes unliked captures")
     if "liked_after" in rule:
         seg.append(f"liked after {rule['liked_after']}")
     seg.append(f"synced {synced}")
@@ -302,7 +330,8 @@ def evaluate(
             continue
         try:
             where = to_sql(p.rule, playlist_ids, set(mirror.playlists), smart_rules, p.id)
-            sql = f"SELECT id FROM songs s WHERE s.liked = 1 AND {where}"
+            liked = "" if p.rule.get("include_unliked") else "s.liked = 1 AND "
+            sql = f"SELECT id FROM songs s WHERE {liked}{where}"
         except RuleError as e:
             if errors is None:
                 raise
