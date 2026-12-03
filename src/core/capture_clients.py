@@ -168,7 +168,9 @@ class DeliveryFailure(Exception):
         self.outcome = outcome
 
 
-def deliver(settings: Settings, client_id: str, payload: dict, select, perform) -> dict:
+def deliver(
+    settings: Settings, client_id: str, payload: dict, select, perform, *, auto_like=None
+) -> dict:
     payload = validate_payload(payload)
     capture_id = payload["capture_id"]
     key = f"{RECEIPTS_PREFIX}/{client_id}/{capture_id}.json.gz"
@@ -192,13 +194,24 @@ def deliver(settings: Settings, client_id: str, payload: dict, select, perform) 
         state = {"capture_id": capture_id, "payload_hash": digest}
         outcome = "not_added"
 
-    def record_outcome(value):
+    activation = settings.shazam_auto_like_since
+    received_at = state.get("received_at")
+    eligible = (
+        auto_like is not None
+        and activation
+        and received_at
+        and _parse(received_at) >= _parse(activation)
+    )
+
+    def record_outcome(value, *, new_like_uri=None):
         nonlocal outcome
         # Added evidence survives all later maintenance failures and retries.
         if outcome == "added":
             return
         outcome = value
         state["spotify_outcome"] = value
+        if value == "added" and eligible and new_like_uri:
+            state["auto_like"] = {"uri": new_like_uri, "state": "ready"}
         _save(settings, key, state)
         if value == "added":
             import structlog
@@ -236,6 +249,23 @@ def deliver(settings: Settings, client_id: str, payload: dict, select, perform) 
         isrc = result.get("isrc")
         if not isinstance(isrc, str) or not isrc:
             raise RuntimeError("capture succeeded without an ISRC")
+        intent = state.get("auto_like")
+        if intent and intent["state"] in {"ready", "attempted"}:
+            if eligible:
+                if spotify_retry_at(settings, datetime.now(timezone.utc)):
+                    raise RuntimeError("Spotify cooldown before Shazam auto-like")
+                attempted = intent["state"] == "attempted"
+                intent["state"] = "attempted"
+                _save(settings, key, state)
+                confirmed = auto_like(intent["uri"], isrc, attempted)
+                intent["state"] = "confirmed" if confirmed else "review"
+                if not confirmed:
+                    import structlog
+
+                    structlog.get_logger().warning("shazam_auto_like_requires_review")
+            else:
+                intent["state"] = "disabled"
+            _save(settings, key, state)
         outcome = "added"
         state.pop("selected_track", None)
         _save(settings, key, {**state, "isrc": isrc, "spotify_outcome": "added"})
@@ -247,6 +277,28 @@ def deliver(settings: Settings, client_id: str, payload: dict, select, perform) 
         }
     except Exception as exc:
         raise DeliveryFailure(capture_id, outcome) from exc
+
+
+def save_shazam_like(settings, uri, isrc, attempted):
+    """One save, then positive library readback using the owning Spotify client."""
+    from core.hub import Hub
+    from core.spotify_client import SpotifyClient
+
+    spotify = SpotifyClient(settings, max_429_retries=0)
+    if not attempted:
+        spotify.like([uri])
+    for item in spotify.get_recent_likes(settings.spotify_market)["items"]:
+        track = item.get("track") or item.get("item") or {}
+        if (
+            track.get("uri") == uri
+            and (track.get("external_ids") or {}).get("isrc") == isrc
+            and item.get("added_at")
+        ):
+            Hub(settings.soma_hub_url, settings.soma_hub_token).push(
+                "songs", [{"id": isrc, "liked": 1, "liked_at": item["added_at"]}]
+            )
+            return True
+    return False
 
 
 def _iso(moment: datetime) -> str:

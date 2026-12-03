@@ -373,3 +373,49 @@ def test_exhausted_capture_is_canceled_with_original_notes_retained(setup):
     row = server.rows[task_id]
     assert row["state"] == "Canceled" and row["body"].startswith(notes)
     assert "retained" in row["body"] and "closed_date" not in server.writes[-1]["values"]
+
+
+def test_compact_list_preserves_history_until_complete_observation(setup):
+    import gzip
+
+    settings, server, http, saved = setup
+    existing(server)
+    flags.file(settings, http, ["Flag A"], [], "2026-01-01", True, "raw/one")
+    flags.file(settings, http, ["Flag A"], [], "2026-01-02", True, "raw/two")
+    flags.file(settings, http, [], ["Read failed"], "2026-01-03", False)
+    notes = server.rows["adopted"]["body"]
+    assert notes.count("Flag A") == 1 and "Existing notes" in notes
+    assert "2026-01-01" in notes and "2026-01-02" in notes and "raw/two" in notes
+    assert "Read failed" in notes
+
+    flags.file(settings, http, [], [], "2026-01-04", True, "raw/four")
+    notes = server.rows["adopted"]["body"]
+    assert "No active issues" in notes and "Flag A" not in notes and "Existing notes" in notes
+    flags.file(settings, http, ["Flag A"], [], "2026-01-05", True, "raw/five")
+    notes = server.rows["adopted"]["body"]
+    assert "2026-01-05" in notes and "2026-01-01" not in notes
+    state = json.loads(gzip.decompress(next(iter(saved.values()))))
+    assert len(state["batches"]) == 5
+    assert any(b.get("observation") == "raw/one" for b in state["batches"].values())
+
+
+def test_compact_update_preserves_human_notes_after_revision_conflict(setup):
+    settings, server, http, _ = setup
+    existing(server)
+    flags.file(settings, http, ["A"], [], "2026-01-01", True)
+    server.race = lambda row: row.update(
+        body=row["body"] + "\nHuman note", updated_at="race", hub_at="race"
+    )
+    flags.file(settings, http, ["B"], [], "2026-01-02", True)
+    assert "Human note" in server.rows["adopted"]["body"]
+    assert " - B" in server.rows["adopted"]["body"] or "- B " in server.rows["adopted"]["body"]
+
+
+def test_same_day_partial_issue_reopens_after_complete_clear(setup):
+    settings, server, http, _ = setup
+    existing(server)
+    flags.file(settings, http, [], ["Transient"], "2026-01-01", False)
+    flags.file(settings, http, [], [], "2026-01-01", True, "raw/complete")
+    assert "No active issues" in server.rows["adopted"]["body"]
+    flags.file(settings, http, [], ["Transient"], "2026-01-01", False)
+    assert "Transient" in server.rows["adopted"]["body"]

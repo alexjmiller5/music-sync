@@ -89,7 +89,7 @@ def reconcile_run(
             errors=[f"Spotify refresh token {e}: re-mint with scripts/spotify_auth.py"],
         )
         if not dry_run:
-            flags.file(settings, http, [], out.errors, today)
+            flags.file(settings, http, [], out.errors, today, False)
         return out
     if pending:
         # Only a resumed run that can still mutate Spotify needs a fresh pre-write pull.
@@ -286,7 +286,15 @@ def reconcile_run(
     if not dry_run and writes:
         # Observation imports return their flags to the operator for triage instead.
         try:
-            flags.file(settings, http, out.flags, out.errors, today)
+            flags.file(
+                settings,
+                http,
+                out.flags,
+                out.errors,
+                today,
+                not pending and not out.errors and not out.skipped,
+                source_ref if not pending else None,
+            )
             if not out.errors:
                 from core.soma_flags import deliver_reviews
 

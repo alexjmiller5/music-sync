@@ -4,7 +4,19 @@ One field per line in .env.tpl. Instantiate Settings() inside functions,
 never at import time, so tests run without secrets.
 """
 
+from datetime import datetime
+
+from pydantic import field_validator
 from pydantic_settings import BaseSettings
+
+
+def auto_like_since(value: str | None) -> str | None:
+    if not value:
+        return None
+    moment = datetime.fromisoformat(value)
+    if moment.utcoffset() is None:
+        raise ValueError("Shazam auto-like activation must include a timezone")
+    return moment.isoformat()
 
 
 class Settings(BaseSettings):
@@ -29,6 +41,12 @@ class Settings(BaseSettings):
     # workspaces.settings_for, never by env.
     workspace: str = "default"
     quick_likes_enabled: bool = False
+    shazam_auto_like_since: str | None = None
     flags_task_config: dict | None = None
     # Soma task binding for "Reconcile capture" tasks; falls back to flags_task_config.
     capture_task_config: dict | None = None
+
+    @field_validator("shazam_auto_like_since")
+    @classmethod
+    def validate_auto_like_since(cls, value):
+        return auto_like_since(value)

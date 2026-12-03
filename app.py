@@ -500,6 +500,9 @@ def _deliver_queued(client_id: str, payload: dict, received_at: str):
         lambda body, selected, record: _capture(
             body, selected, settings, record, client_id=client_id, now=received, mirror_cache=False
         ),
+        auto_like=lambda uri, isrc, attempted: capture_clients.save_shazam_like(
+            settings, uri, isrc, attempted
+        ),
     )
 
 
@@ -811,7 +814,7 @@ def _flag_quietly(settings, flags: list[str], errors: list[str]) -> None:
     from core import flags as flags_mod
 
     try:
-        flags_mod.file(settings, httpx.Client(), flags, errors, date.today().isoformat())
+        flags_mod.file(settings, httpx.Client(), flags, errors, date.today().isoformat(), False)
     except Exception as e:
         print(f"capture: could not file flag: {e}")
 

@@ -792,3 +792,36 @@ def capture_path(request, monkeypatch):
         monkeypatch.setattr(FakeHub, "supports_queries", lambda self: True, raising=False)
         monkeypatch.setattr(FakeHub, "query", ScopedHub.query, raising=False)
         monkeypatch.setattr(FakeHub, "pull_many", ScopedHub.pull_many, raising=False)
+
+
+@pytest.mark.parametrize(("playable", "expects_intent"), [(True, True), (False, False)])
+def test_new_queued_capture_requests_like_only_when_playable(settings, playable, expects_intent):
+    settings.shazam_auto_like_since = "2026-01-01T00:00:00Z"
+    selected = track("only", "New song", "Artist", playable=playable)
+    sp, hub = FakeSpotify([selected]), FakeHub(INBOX)
+    transitions = []
+
+    def record(value, *, new_like_uri=None):
+        transitions.append((value, new_like_uri))
+
+    out = capture.capture(
+        {
+            "capture_id": "a5504812-e12c-46f1-95f5-3edeb4818bbe",
+            "title": "New song",
+            "artist": "Artist",
+            "apple_music_id": "12",
+            "shazam_url": "https://s",
+        },
+        sp,
+        hub,
+        settings,
+        NOW,
+        resolved_track=selected,
+        record_outcome=record,
+        client_id="fixture",
+    )
+    assert out["ok"]
+    assert transitions == [
+        ("unknown", None),
+        ("added", "spotify:track:only" if expects_intent else None),
+    ]

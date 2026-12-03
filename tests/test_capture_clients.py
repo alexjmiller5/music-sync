@@ -765,3 +765,95 @@ def test_spotify_ack_timing_is_logged_without_capture_payload(
     assert "receipt_age_seconds=" in output
     for private in (PAYLOAD["title"], PAYLOAD["artist"], PAYLOAD["shazam_url"], CAPTURE_ID):
         assert private not in output
+
+
+@pytest.mark.parametrize("found", [True, False])
+def test_opted_in_novel_shazam_like_recovers_only_from_positive_evidence(settings, objects, found):
+    settings.shazam_auto_like_since = "2026-10-09T00:00:00Z"
+    capture_clients.accept(settings, "client-id", PAYLOAD, NOW)
+    uri = "spotify:track:track"
+    calls = []
+
+    def perform(payload, selected, record):
+        record("added", new_like_uri=uri)
+        return {"ok": True, "isrc": "USAAA2600001"}
+
+    def auto_like(track_uri, isrc, attempted):
+        calls.append((track_uri, isrc, attempted))
+        if not attempted:
+            assert receipt(objects)["auto_like"]["state"] == "attempted"
+            raise TimeoutError("ambiguous like")
+        return found
+
+    def deliver():
+        return capture_clients.deliver(
+            settings, "client-id", PAYLOAD, lambda p: SELECTED, perform, auto_like=auto_like
+        )
+
+    with pytest.raises(capture_clients.DeliveryFailure):
+        deliver()
+    assert receipt(objects)["spotify_outcome"] == "added"
+    assert deliver()["ok"] is True and deliver()["ok"] is True
+    assert calls == [(uri, "USAAA2600001", False), (uri, "USAAA2600001", True)]
+    assert receipt(objects)["auto_like"]["state"] == ("confirmed" if found else "review")
+
+
+@pytest.mark.parametrize(
+    ("activation", "new_like_uri"),
+    [
+        (None, "spotify:track:track"),
+        ("2026-10-10T00:00:00Z", "spotify:track:track"),
+        ("2026-10-09T00:00:00Z", None),
+    ],
+)
+def test_disabled_old_or_already_delivered_shazam_does_not_like(
+    settings, objects, activation, new_like_uri
+):
+    settings.shazam_auto_like_since = activation
+    capture_clients.accept(settings, "client-id", PAYLOAD, NOW)
+
+    def perform(payload, selected, record):
+        record("added", new_like_uri=new_like_uri)
+        return {"ok": True, "isrc": "USAAA2600001"}
+
+    assert capture_clients.deliver(
+        settings,
+        "client-id",
+        PAYLOAD,
+        lambda p: SELECTED,
+        perform,
+        auto_like=lambda *a: pytest.fail("ineligible capture reached like"),
+    )["ok"]
+    assert "auto_like" not in receipt(objects)
+
+
+def test_shazam_like_uses_authoritative_save_time_for_catalog(settings, monkeypatch):
+    from core import hub, spotify_client
+
+    sent = []
+    uri = "spotify:track:track"
+    actual = "2026-10-09T22:00:03Z"
+    exact = {"uri": uri, "external_ids": {"isrc": "USAAA2600001"}}
+
+    class Spotify:
+        def like(self, uris):
+            sent.append(tuple(uris))
+
+        def get_recent_likes(self, market):
+            return {"items": [{"track": exact, "added_at": actual}]}
+
+    class Hub:
+        def push(self, table, rows):
+            sent.append((table, rows))
+
+    monkeypatch.setattr(spotify_client, "SpotifyClient", lambda *a, **kw: Spotify())
+    monkeypatch.setattr(hub, "Hub", lambda *a: Hub())
+    assert capture_clients.save_shazam_like(settings, uri, "USAAA2600001", attempted=False)
+    assert sent == [
+        (uri,),
+        ("songs", [{"id": "USAAA2600001", "liked": 1, "liked_at": actual}]),
+    ]
+    sent.clear()
+    assert capture_clients.save_shazam_like(settings, uri, "USAAA2600001", attempted=True)
+    assert sent == [("songs", [{"id": "USAAA2600001", "liked": 1, "liked_at": actual}])]
+    assert not capture_clients.save_shazam_like(settings, uri, "USAAA2600002", attempted=True)

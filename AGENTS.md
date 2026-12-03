@@ -27,7 +27,10 @@ runs in tests, locally, or on any future platform.
   require retained marker evidence. Never discard an ambiguous batch or replace
   completed/deleted target identities. The serialized worker owns all recovery.
   A changed hub URL (a rename) is adopted only once every retained batch was
-  delivered; undelivered batches for another URL stop delivery.
+  delivered; undelivered batches for another URL stop delivery. Soma tasks show
+  one app-managed active section above the retained notes. A successful complete
+  observation resolves absent issues, while partial reports can only add or
+  refresh issues. Historical batches remain in the recovery store.
 - Notion uses the dedicated Music Sync connection stored in this project's ENV
   item. Its read, insert and update capabilities cover the Tasks database and
   this project's page for flag tasks and their project relation. No user
@@ -501,6 +504,16 @@ approves the displayed code. No local browser opens or token cache is written.
 R2 provisioning retains its `--field` interface and manifest order.
 
 ## Recent likes
+
+- Shazam auto-like is disabled unless the workspace has
+  `shazam_auto_like_since` set to a timezone-aware activation time. A
+  queued Shazam received at or after activation can like a previously unseen,
+  playable recording only after its new inbox add is acknowledged. Existing
+  recordings, pre-activation queue entries and observed-only adds keep their
+  likes. The capture receipt retains the attempt before sending. Recovery
+  only checks positive saved-track evidence and does not retry an uncertain
+  save. The actual Spotify saved timestamp is mirrored after positive readback.
+  Setting the workspace value to an empty string disables new saves.
 
 - `quick_likes_enabled` is an opt-in workspace field, false by default. The existing
   reconciliation activation switch must also permit mutations. The same serialized

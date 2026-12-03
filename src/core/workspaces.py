@@ -20,7 +20,7 @@ import re
 from cryptography.fernet import Fernet
 
 from core import archive
-from core.config import Settings
+from core.config import Settings, auto_like_since
 
 REGISTRY_KEY = "music-sync/workspaces.json.gz"
 DEFAULT = "default"
@@ -34,6 +34,7 @@ def _task_binding(value):
 
 
 USER_FIELDS = {
+    "shazam_auto_like_since": auto_like_since,
     "quick_likes_enabled": lambda v: str(v).lower() in {"1", "true", "yes"},
     "spotify_refresh_token": str,
     "spotify_market": str,

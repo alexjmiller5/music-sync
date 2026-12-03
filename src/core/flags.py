@@ -25,12 +25,18 @@ def _h(settings: Settings) -> dict:
 
 
 def file(
-    settings: Settings, http: httpx.Client, flags: list[str], errors: list[str], today: str
+    settings: Settings,
+    http: httpx.Client,
+    flags: list[str],
+    errors: list[str],
+    today: str,
+    complete: bool | None = None,
+    observation: str | None = None,
 ) -> str | None:
     if settings.flags_task_config is not None:
         from core.soma_flags import file_life
 
-        return file_life(settings, http, flags, errors, today)
+        return file_life(settings, http, flags, errors, today, complete, observation)
     lines = [f"- {f}" for f in flags] + [f"- error: {e}" for e in errors]
     if not lines:
         return None

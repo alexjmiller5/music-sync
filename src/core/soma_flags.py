@@ -9,10 +9,49 @@ import copy
 import gzip
 import hashlib
 import json
+import re
 from uuid import NAMESPACE_URL, uuid5
 
 from core import archive
 from core.hub import Hub, HubError, RevisionConflict
+
+
+ACTIVE_START = "<!-- music-sync-active:start -->"
+ACTIVE_END = "<!-- music-sync-active:end -->"
+ACTIVE_BLOCK = re.compile(
+    rf"^{re.escape(ACTIVE_START)}\n.*?^{re.escape(ACTIVE_END)}(?:\n|$)", re.M | re.S
+)
+
+
+def _active_text(issues, marker):
+    lines = [
+        f"- {issue} ({entry['first']} to {entry['last']})"
+        + (f" Evidence: {entry['observation']}" if entry.get("observation") else "")
+        for issue, entry in sorted(issues.items())
+    ]
+    return "\n".join(
+        [
+            ACTIVE_START,
+            "## Active Music Sync issues",
+            *(lines or ["No active issues."]),
+            marker,
+            ACTIVE_END,
+        ]
+    )
+
+
+def _replace_active(notes, text):
+    matches = list(ACTIVE_BLOCK.finditer(notes))
+    if (
+        len(matches) > 1
+        or notes.count(ACTIVE_START) != len(matches)
+        or notes.count(ACTIVE_END) != len(matches)
+    ):
+        raise HubError("ambiguous active flag section; preserve the task notes")
+    if matches:
+        block = matches[0]
+        return notes[: block.start()] + text + "\n" + notes[block.end() :]
+    return f"{text}\n\n{notes}" if notes else text
 
 
 def _rows(hub, binding, where):
@@ -75,7 +114,11 @@ def _deliver(record, hub, save):
             save()
             continue
         if attempt is None:
-            record["attempt"] = {"revision": revision, "notes": notes + "\n" + record["text"]}
+            text = record["text"]
+            new_notes = (
+                _replace_active(notes, text) if record.get("compact") else notes + "\n" + text
+            )
+            record["attempt"] = {"revision": revision, "notes": new_notes}
             save()  # Retain the exact attempt before crossing the network.
         try:
             hub.patch(
@@ -89,12 +132,14 @@ def _deliver(record, hub, save):
             save()
             continue
         record["delivered"] = True
+        if record.get("compact"):
+            record["attempt"] = None
         save()
         return record["target"]
     raise HubError("task kept changing; retained batch will retry")
 
 
-def file_life(settings, http, flags, errors, today):
+def file_life(settings, http, flags, errors, today, complete=None, observation=None):
     endpoint = settings.soma_hub_url.rstrip("/")
     key = (
         "music-sync/flag-tasks/"
@@ -121,11 +166,13 @@ def file_life(settings, http, flags, errors, today):
     for record in state["batches"].values():
         if not record["delivered"]:
             result = _deliver(record, hub, save)
-    if not flags and not errors:
+    compact = complete is not None
+    if not flags and not errors and not (complete and state.get("active")):
         return result
-    identity = json.dumps(
-        [settings.workspace, today, flags, errors], ensure_ascii=False, separators=(",", ":")
-    )
+    batch = [settings.workspace, today, flags, errors]
+    if compact:
+        batch += [complete, observation, None if complete else state.get("coverage")]
+    identity = json.dumps(batch, ensure_ascii=False, separators=(",", ":"))
     digest = hashlib.sha256(identity.encode()).hexdigest()
     if digest not in state["batches"]:
         binding = copy.deepcopy(settings.flags_task_config)
@@ -156,6 +203,20 @@ def file_life(settings, http, flags, errors, today):
             + "\n"
             + marker
         )
+        if compact:
+            prior = state.get("active", {})
+            issues = {} if complete else dict(prior)
+            for value in [*flags, *(f"error: {error}" for error in errors)]:
+                issue = " ".join(value.splitlines())
+                issues[issue] = {
+                    "first": prior.get(issue, {}).get("first", today),
+                    "last": today,
+                    "observation": observation or prior.get(issue, {}).get("observation"),
+                }
+            state["active"] = issues
+            if complete:
+                state["coverage"] = digest
+            text = _active_text(issues, marker)
         row_id = uuid5(NAMESPACE_URL, "music-sync-flags-v1:" + digest).hex
         record = {
             "binding": binding,
@@ -168,8 +229,13 @@ def file_life(settings, http, flags, errors, today):
             "attempt": None,
             "delivered": False,
         }
+        if compact:
+            record.update(compact=True, issues=flags, errors=errors, observation=observation)
         if not candidates:
-            record["row"] = _new_row(record)
+            if compact and not state["active"]:
+                record.update(delivered=True, target=None)
+            else:
+                record["row"] = _new_row(record)
         state["batches"][digest] = record
         save()
     return _deliver(state["batches"][digest], hub, save)

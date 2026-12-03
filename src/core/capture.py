@@ -283,7 +283,17 @@ def capture(
         )
         spotify.add_items(inbox.id, [tr["uri"]], position=position)
     if record_outcome:
-        record_outcome("added")  # acknowledgement or observed inbox membership
+        if (
+            existing is None
+            and known is None
+            and resolved.playable is True
+            and client_id
+            and not liked_at
+            and settings.shazam_auto_like_since
+        ):
+            record_outcome("added", new_like_uri=tr["uri"])
+        else:
+            record_outcome("added")  # acknowledgement or observed inbox membership
     created = isrc not in m.songs
     song_rows = []
     for a in observations:

@@ -787,3 +787,20 @@ never blindly repeated; absent positive live inbox evidence stops for review.
 guard. It does not start a new poll when nothing is pending. No test likes are
 needed for enrollment or validation. Existing recording/version and curation
 policies remain unchanged; a like is not a Shazam recognition.
+
+
+### Opt-in Shazam auto-like
+
+To enable auto-like for future queued Shazams in a workspace, set its activation
+timestamp through the operator interface:
+
+```sh
+printf 'shazam_auto_like_since=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" | just workspace set default
+```
+
+Only an acknowledged new inbox add of a previously unseen, playable recording
+can start a save. Spotify's actual saved timestamp is mirrored after a matching
+library readback. Older queued captures and existing recordings keep their
+likes. An uncertain write is checked for positive evidence and is never
+repeated blindly. To disable auto-like, set `shazam_auto_like_since=`
+through the same interface.
