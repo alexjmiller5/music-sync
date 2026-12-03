@@ -56,8 +56,18 @@ def _run(dry_run: bool, workspace: str = "default") -> dict:
         # A stage failure before a run log exists (catalog contract, mirror load,
         # Spotify pull, archive) still reaches the flag destination. Only the
         # category is reported: exception text can carry response data.
-        errors = [f"reconcile stopped before applying anything: {type(exc).__name__}"]
-        structlog.get_logger().error("reconcile_failed", error_type=type(exc).__name__)
+        failure = type(exc).__name__
+        if isinstance(exc, httpx.HTTPStatusError):
+            service = {
+                "api.spotify.com": "Spotify",
+                "accounts.spotify.com": "Spotify",
+                httpx.URL(settings.soma_hub_url).host: "Soma",
+            }.get(exc.request.url.host, "Upstream")
+            failure = f"{service} HTTP {exc.response.status_code}"
+        errors = [f"reconcile stopped before applying anything: {failure}"]
+        structlog.get_logger().error(
+            "reconcile_failed", error_type=type(exc).__name__, failure=failure
+        )
         if not dry_run:
             _flag_quietly(settings, [], errors)
         return {"errors": errors}

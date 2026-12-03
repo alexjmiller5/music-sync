@@ -1359,3 +1359,21 @@ def test_quick_like_cron_still_requires_reconciliation_activation(settings, monk
         quick_likes, "run", lambda *a, **kw: pytest.fail("disabled reconciliation polled")
     )
     assert app.worker.get_raw_f()("quick_likes", {})["skipped"] == "reconciliation_disabled"
+
+
+def test_reconcile_reports_sanitized_upstream_http_failure(settings, monkeypatch):
+    import httpx
+    from core import archive, config, run
+
+    monkeypatch.setattr(config, "Settings", lambda: settings)
+    monkeypatch.setattr(archive, "get", lambda *args: None)
+
+    def fail(*args, **kwargs):
+        request = httpx.Request("GET", "https://api.spotify.com/v1/private-playlist?secret=abc")
+        response = httpx.Response(503, request=request, text="private response")
+        response.raise_for_status()
+
+    monkeypatch.setattr(run, "reconcile", fail)
+    assert app._run(dry_run=True) == {
+        "errors": ["reconcile stopped before applying anything: Spotify HTTP 503"],
+    }
