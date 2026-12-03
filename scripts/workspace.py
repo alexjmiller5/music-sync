@@ -17,6 +17,8 @@ token comes from the person approving Music Sync through `connect-link` (add
 their Spotify email to the app's user allowlist in the Spotify dashboard
 first). Values go on stdin, never as arguments. A new person = `set` their
 hub/Notion, send the connect link, then `just clients issue "<device>" <id>`.
+PLAYBACK_PREFERENCES is an optional JSON array for opt-in smart playlist playback.
+See the README for fields and preview and recovery behavior.
 
 Runs on the deployed worker with the operator's Modal auth.
 """

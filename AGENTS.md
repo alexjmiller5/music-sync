@@ -290,6 +290,15 @@ runs in tests, locally, or on any future platform.
   membership with the other `genre_any` alternatives. Rule-specific
   recording exclusions use `not_isrcs`. A Shazam rule can opt in to
   unliked recordings with `include_unliked`. This changes membership only.
+- Opt-in workspace `playback_preferences` project two independently matching
+  recordings to the preferred album in a specified regular smart playlist.
+  Saved-track and Shazam identities stay attached to their own ISRCs. Require
+  a configured Spotify alias, fresh positive market evidence for both
+  recordings, current playlist items and a matching pre-write snapshot.
+  Hold if another smart rule reads the target list's physical membership.
+  Recovery freezes the intended pair and original membership and rechecks
+  live evidence before continuing. The operator cannot edit preferences
+  through the workspace registry while reconciliation is pending.
 - **Smart playlist order**: every smart playlist is ordered newest first by the
   same came-your-way time as New songs (`new_songs.order`, curated_at applied);
   songs without one follow, newest `first_seen` first, then ISRC. Membership

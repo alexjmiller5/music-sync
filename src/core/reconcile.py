@@ -3,7 +3,8 @@
 import dataclasses
 from datetime import datetime, timezone
 
-from core import covers, metadata, new_songs, rules
+from core import covers, metadata, new_songs, playback, rules
+from core.config import PlaybackPreference
 from core.model import Action, Live, LiveItem, Membership, Mirror, Song
 
 ORDER = [
@@ -57,6 +58,7 @@ def plan(
     source_ref: str | None = None,
     market: str | None = None,
     curation_likes: set[str] | frozenset[str] = frozenset(),
+    playback_preferences: tuple[PlaybackPreference, ...] = (),
 ) -> list[Action]:
     live = dataclasses.replace(
         live,
@@ -492,6 +494,43 @@ def plan(
     for pid, msg in rule_errors.items():
         name = mirror.playlists[pid].name if pid in mirror.playlists else pid
         rule_flags.append(f"{name}: rule error: {msg}")
+    projected = {}
+    for pair in playback_preferences:
+        pid = pair.playlist_id
+        p = mirror.playlists.get(pid)
+        lp = live.playlists.get(pid)
+        if (
+            not p
+            or p.kind != "smart"
+            or not isinstance(p.rule, dict)
+            or p.rule.keys()
+            & {
+                "latest_likes",
+                "captured_by",
+            }
+            or not {pair.recognized_isrc, pair.preferred_isrc} <= view.songs.keys()
+        ):
+            flags.append(
+                f"{pid}: playback preference requires two known recordings and a regular smart playlist"
+            )
+            paused.add(pid)
+            continue
+        if not {pair.recognized_isrc, pair.preferred_isrc} <= desired.get(pid, set()):
+            continue
+        playlist_names = {p.name, lp.name} if lp else {p.name}
+        if any(
+            playback.physical_references(other.rule or {}, pid, playlist_names)
+            for other in mirror.playlists.values()
+            if other.kind == "smart" and other.id not in rule_errors
+        ):
+            flags.append(f"{pid}: playback preference paused because a rule reads its membership")
+            paused.add(pid)
+            continue
+        if issue := playback.problem(pair, lp, observed, holds):
+            flags.append(f"{pid}: playback preference paused: {issue}")
+            paused.add(pid)
+            continue
+        projected.setdefault(pid, []).append(pair)
     for pid, want in desired.items():
         if pid in paused:
             continue
@@ -504,13 +543,27 @@ def plan(
         if any(q == pid for q, _ in duplicates):
             continue  # No partial membership changes while keeper decisions are unresolved.
         have = {isrc for (q, isrc) in actual if q == pid}
+        preferences = projected.get(pid, ())
+        projected_sources = {pair.recognized_isrc: pair for pair in preferences}
+        projected_albums = {pair.preferred_isrc: pair for pair in preferences}
+        want = want - projected_sources.keys()
         for isrc in sorted(want - have):
-            uri = routing_uri(isrc)
+            pair = projected_albums.get(isrc)
+            uri = f"spotify:track:{pair.preferred_track_id}" if pair else routing_uri(isrc)
             if not uri:
                 flags.append(f"{p.name}: {isrc} has no Spotify id yet")
                 continue
             acts.append(
-                Action("add_item", playlist_id=pid, isrc=isrc, uri=uri, reason="matches rule")
+                Action(
+                    "add_item",
+                    playlist_id=pid,
+                    isrc=isrc,
+                    uri=uri,
+                    reason=playback.REASON if pair else "matches rule",
+                    row={"pair": pair.model_dump(), "snapshot_id": lp.snapshot_id}
+                    if pair
+                    else None,
+                )
             )
             known = mirror.memberships.get((pid, isrc))
             acts.append(
@@ -533,13 +586,17 @@ def plan(
                 isrc, uri.split(":")[-1], uri, now_s, None, False, None, []
             )
         for isrc in sorted(have - want):
+            pair = projected_sources.get(isrc)
             acts.append(
                 Action(
                     "remove_item",
                     playlist_id=pid,
                     isrc=isrc,
                     uri=actual[(pid, isrc)].uri,
-                    reason="removed by rule",
+                    reason=playback.REASON if pair else "removed by rule",
+                    row={"pair": pair.model_dump(), "snapshot_id": lp.snapshot_id}
+                    if pair
+                    else None,
                 )
             )
             acts.append(

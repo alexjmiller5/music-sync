@@ -306,3 +306,148 @@ def test_the_scheduled_run_reuses_unchanged_smart_playlists(settings, mocker):
         "previous_holds": [],
         "previous_likes": [],
     }
+
+
+@pytest.mark.parametrize("mode", ["snapshot_changed", "interrupted", "success"])
+def test_playback_preference_from_workspace_to_spotify_and_recovery(settings, mocker, mode):
+    from core import archive, workspaces
+    from tests.test_reconcile import T, item, live_pl, pl, song
+
+    source, preferred, unrelated = "USZZZ1012345", "USZZZ1012346", "USZZZ1012347"
+    original, album, extra = item(source), item(preferred), item(unrelated)
+    year, year_rule = (2006, {"gte": 2000}) if mode == "interrupted" else (1971, {"lt": 2000})
+    original.duration_ms, album.duration_ms = 269000, 266880
+    playlists = {
+        "TARGET": pl("TARGET", "Target", "smart", {"v": 1, "first_year": year_rule}),
+        "SHAZAM": pl("SHAZAM", "Capture History", "curated"),
+    }
+    captures = {(source, "shazam")}
+    catalog = Mirror(
+        {source: song(source, year=year), preferred: song(preferred, year=year)},
+        playlists,
+        {},
+        [],
+        captures,
+    )
+    storage = {}
+    hub = mocker.Mock()
+    mocker.patch("core.archive.get", side_effect=lambda settings, key: storage.get(key))
+    mocker.patch(
+        "core.archive.put", side_effect=lambda settings, key, value: storage.__setitem__(key, value)
+    )
+    for target in (
+        "core.run.metadata.require_observed_contract",
+        "core.run.mirror.load_cache",
+        "core.run.mirror.save_cache",
+        "core.run.flags.file",
+    ):
+        mocker.patch(target)
+    mocker.patch("core.run.mirror.load_mirror", return_value=catalog)
+    workspaces.save(
+        settings,
+        "default",
+        playback_preferences=[
+            {
+                "playlist_id": "TARGET",
+                "recognized_isrc": source,
+                "preferred_isrc": preferred,
+                "preferred_track_id": album.track_id,
+            }
+        ],
+    )
+
+    class Spotify:
+        def __init__(self):
+            self.items = [original] if mode == "interrupted" else [original, album]
+            self.snapshot = "snap2"
+            self.interrupt = mode == "interrupted"
+            self.removals = []
+            self.additions = []
+
+        def me(self):
+            return {"id": "owner"}
+
+        def get_playlist(self, pid):
+            assert pid == "TARGET"
+            return {"snapshot_id": self.snapshot}
+
+        def get_playlist_items(self, pid, market):
+            assert (pid, market) == ("TARGET", "US")
+            return [{"track": {"uri": entry.uri}} for entry in self.items]
+
+        def set_description(self, pid, text):
+            assert pid == "TARGET"
+
+        def remove_items(self, pid, uris):
+            assert pid == "TARGET"
+            self.removals.extend(uris)
+            self.items = [entry for entry in self.items if entry.uri not in uris]
+            return "after-removal"
+
+        def add_items(self, pid, uris, position=None):
+            assert pid == "TARGET"
+            self.additions.extend(uris)
+            for uri in uris:
+                idx = len(self.items) if position is None else position
+                self.items.insert(idx, {album.uri: album, original.uri: original}[uri])
+            if self.interrupt:
+                self.interrupt = False
+                raise RuntimeError("Spotify accepted the add but acknowledgement was lost")
+            return "after-add"
+
+    spotify = Spotify()
+
+    def pull(*args, **kwargs):
+        return Live(
+            {
+                "TARGET": live_pl("TARGET", "Target", list(spotify.items)),
+                "SHAZAM": live_pl("SHAZAM", "Capture History", [original]),
+            },
+            {source: original, preferred: album},
+            {"items": {"TARGET": [], "SHAZAM": []}},
+        )
+
+    pulls = mocker.patch("core.run.mirror.pull_live", side_effect=pull)
+    pending_key = archive.pending_key(settings)
+    now = datetime.fromisoformat(T)
+
+    def reconcile():
+        return run.reconcile(
+            workspaces.settings_for(settings, "default"),
+            spotify=spotify,
+            hub=hub,
+            http=object(),
+            now=now,
+        )
+
+    if mode == "snapshot_changed":
+        spotify.snapshot = "other"
+        result = reconcile()
+        assert any(
+            "playlist changed before applying playback preference" in msg for msg in result.errors
+        )
+        assert spotify.items == [original, album] and not spotify.removals
+        assert pending_key not in storage
+        hub.push.assert_not_called()
+        return
+
+    result = reconcile()
+    if mode == "interrupted":
+        assert result.errors and storage[pending_key]
+        assert spotify.items == [album]
+        assert spotify.additions == [album.uri]
+        spotify.items.append(extra)
+        resumed = reconcile()
+        assert any("unexpected membership changes" in msg for msg in resumed.errors)
+        assert spotify.items == [album, extra] and storage[pending_key]
+        spotify.items.remove(extra)
+        result = reconcile()
+        assert spotify.additions == [album.uri]
+    assert not result.errors, result.errors
+    assert json.loads(gzip.decompress(storage[pending_key])) is None
+    assert spotify.items == [album] and original.uri in spotify.removals
+    assert not reconcile().errors
+    assert spotify.items == [album]
+    assert pulls.call_args.kwargs["smart_orders"] == {}
+    assert catalog.captures == captures
+    assert all(catalog.songs[isrc].liked for isrc in (source, preferred))

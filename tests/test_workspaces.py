@@ -163,3 +163,29 @@ def test_operator_check_likes_uses_read_only_runtime_operation(monkeypatch, caps
     cli = runpy.run_path("scripts/workspace.py")
     assert cli["main"](["check-likes", "default"]) == 0
     assert calls == [("quick_likes", {"workspace": "default", "dry_run": True})]
+
+
+def test_playback_preference_workspace_is_opt_in_and_cannot_change_during_recovery(
+    settings, objects
+):
+    pair = dict(
+        playlist_id="target",
+        recognized_isrc="USZZZ1012345",
+        preferred_isrc="USZZZ1012346",
+        preferred_track_id="albumTrack",
+    )
+    assert not workspaces.settings_for(settings, "default").playback_preferences
+    workspaces.save(settings, "default", playback_preferences=json.dumps([pair]))
+    stored = workspaces.settings_for(settings, "default").playback_preferences
+    assert [value.model_dump() for value in stored] == [pair]
+    with pytest.raises(ValueError, match="one-to-one"):
+        workspaces.save(settings, "default", playback_preferences=[pair, pair])
+    current = workspaces.settings_for(settings, "default")
+    pending_key = archive.pending_key(current)
+    objects[pending_key] = gzip.compress(b'{"operations":[{}]}')
+    with pytest.raises(workspaces.InvalidWorkspace, match="pending recovery"):
+        workspaces.save(settings, "default", playback_preferences="[]")
+    assert workspaces.settings_for(settings, "default").playback_preferences == stored
+    objects[pending_key] = gzip.compress(b"null")
+    workspaces.save(settings, "default", playback_preferences="[]")
+    assert not workspaces.settings_for(settings, "default").playback_preferences

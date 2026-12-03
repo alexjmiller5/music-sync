@@ -462,6 +462,19 @@ smart` change. The worker validates the
 rule against the current catalog and writes the playlists row itself; agents
 no longer write `playlists.rule`, `kind`, `pinned` or `expires_at` directly.
 
+**Preferred album playback.** The optional workspace
+`PLAYBACK_PREFERENCES` setting defaults to `[]`. Set it through
+`just workspace set <id>` on stdin as a JSON array of objects with
+`playlist_id`, `recognized_isrc`, `preferred_isrc` and `preferred_track_id`.
+Use the exact Spotify album track ID verified for the preferred ISRC in that
+workspace's market. For a regular smart playlist, Music Sync keeps the album
+recording when both recordings independently satisfy the playlist's rule.
+Saved tracks and capture records retain their individual identities.
+Preview the exact pair and verify the resulting Spotify playlist after an
+admitted apply. Incomplete items, conflicting aliases and membership-dependent
+rules hold playback projection. To revert, clear the setting with `[]`
+after recovery settles and reconcile the ordinary rule.
+
 **Playlist covers.** A playlist's cover lives in soma. `just rules cover <id>
 <image.jpg>` retains the image (a JPEG of at most about 192 KB, Spotify's 256 KB
 base64 limit; on macOS `sips -s format jpeg -s formatOptions 80 -Z 640 <image>

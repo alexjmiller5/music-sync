@@ -1054,3 +1054,78 @@ def test_new_smart_membership_uses_the_original_album_not_lexical_track_id():
     assert [a.uri for a in actions if a.kind == "add_item" and a.playlist_id == "S"] == [
         "spotify:track:zz-original"
     ]
+
+
+@pytest.mark.parametrize("year, rule", [(1971, {"lt": 2000}), (2006, {"gte": 2000})])
+def test_preferred_playback_collapses_only_the_opted_in_smart_playlist(year, rule):
+    from dataclasses import replace
+
+    from core.config import PlaybackPreference
+
+    source, preferred = "USZZZ1012345", "USZZZ1012346"
+    a, b = item(source), item(preferred)
+    rule = {"v": 1, "first_year": rule}
+    m = Mirror(
+        {x: song(x, year=year) for x in (source, preferred)},
+        {
+            "TARGET": pl("TARGET", "Target", "smart", rule),
+            "OTHER": pl("OTHER", "Other", "smart", rule),
+            "SHAZAM": pl("SHAZAM", "Capture history", "curated"),
+        },
+        {},
+        [],
+        {(source, "shazam")},
+    )
+    live = Live(
+        {
+            "TARGET": live_pl("TARGET", "Target", [a, b]),
+            "OTHER": live_pl("OTHER", "Other", [a, b]),
+            "SHAZAM": live_pl("SHAZAM", "Capture history", [a]),
+        },
+        {source: a, preferred: b},
+        {},
+    )
+    preference = PlaybackPreference(
+        playlist_id="TARGET",
+        recognized_isrc=source,
+        preferred_isrc=preferred,
+        preferred_track_id=b.track_id,
+    )
+
+    def plan(observed, preferences=(preference,)):
+        return reconcile.plan(m, observed, NOW, market="US", playback_preferences=preferences)
+
+    edits = kinds(plan(live), "remove_item")
+    assert [(a.playlist_id, a.isrc, a.uri) for a in edits] == [("TARGET", source, a.uri)]
+    assert m.captures == {(source, "shazam")}
+    assert not kinds(plan(live, ()), "remove_item")
+    assert all(
+        action.isrc != source
+        for action in kinds(plan(replace(live, liked={source: a})), "remove_item")
+    )
+
+    missing_market = replace(b, playable=None)
+    ambiguous = replace(
+        live,
+        liked={source: a, preferred: missing_market},
+        playlists={
+            **live.playlists,
+            "TARGET": live_pl("TARGET", "Target", [a, missing_market]),
+            "OTHER": live_pl("OTHER", "Other", [a, missing_market]),
+        },
+    )
+    held = plan(ambiguous)
+    assert not kinds(held, "remove_item")
+    assert any("playback preference" in action.text for action in kinds(held, "flag"))
+
+    updated = replace(
+        live, playlists={**live.playlists, "TARGET": live_pl("TARGET", "Target", [b])}
+    )
+    assert not kinds(plan(updated), "remove_item")
+    assert not kinds(plan(updated), "add_item")
+    assert [(x.playlist_id, x.isrc) for x in kinds(plan(updated, ()), "add_item")] == [
+        ("TARGET", source)
+    ]
+
+    m.playlists["OTHER"].rule = {"v": 1, "in_playlist_ids_any": ["TARGET"]}
+    assert not kinds(plan(live), "remove_item")

@@ -8,9 +8,9 @@ from datetime import datetime, timezone
 import httpx
 import structlog
 
-from core import actions, archive, curation, flags, history, mirror, metadata
+from core import actions, archive, curation, flags, history, mirror, metadata, playback
 from core import reconcile as reconcile_mod
-from core.config import Settings
+from core.config import PlaybackPreference, Settings
 from core.hub import Hub, with_read_retries
 from core.model import Action, Mirror
 from core.spotify_client import SpotifyAuthError, SpotifyClient
@@ -101,6 +101,7 @@ def reconcile_run(
                 settings, archive.key_for(now), gzip.compress(json.dumps(live.raw).encode())
             )
         plan = [Action(**a) for a in pending["planned"]]
+        playback_baselines = pending.get("playback_baselines", {})
         next_curation = pending.get("curation_state")
     else:
         cache = mirror.load_cache(settings)
@@ -120,13 +121,18 @@ def reconcile_run(
             me = next(p["owner"]["id"] for p in raw["playlists"] if p["id"] == inbox)
             live = mirror.live_from_raw(raw, me, m)
         else:
+            preference_playlists = {pair.playlist_id for pair in settings.playback_preferences}
             live = mirror.pull_live(
                 spotify,
                 settings.spotify_market,
                 me,
                 m,
                 full=True,
-                smart_orders=(previous or {}).get("smart_orders", {}),
+                smart_orders={
+                    pid: order
+                    for pid, order in (previous or {}).get("smart_orders", {}).items()
+                    if pid not in preference_playlists
+                },
                 availability_audit=(previous or {}).get("availability_checked_on") != today,
                 previous_holds=(previous or {}).get("availability_holds", []),
                 previous_likes=(previous or {}).get("availability_likes", []),
@@ -166,7 +172,13 @@ def reconcile_run(
             source_ref=source_ref,
             market=settings.spotify_market,
             curation_likes=to_like,
+            playback_preferences=settings.playback_preferences,
         )
+        playback_baselines = {
+            action.playlist_id: [item.uri for item in live.playlists[action.playlist_id].items]
+            for action in plan
+            if action.reason == playback.REASON
+        }
         occurrence_actions, fingerprints = history.occurrence_evidence(
             live.raw, source_ref, (previous or {}).get("occurrence_fingerprints", {})
         )
@@ -199,6 +211,12 @@ def reconcile_run(
             song = m.songs.get(a.isrc)
             a.title = item.name if item else song.title if song else None
 
+    if not dry_run and writes and any(action.reason == playback.REASON for action in plan):
+        if error := _check_playback(
+            settings, spotify, live, plan, playback_baselines, recovering=bool(pending)
+        ):
+            return actions.RunLog(errors=[error])
+
     def checkpoint(remaining):
         if not remaining and next_curation is not None:
             archive.put(
@@ -213,6 +231,7 @@ def reconcile_run(
                 "planned": [asdict(a) for a in plan],
                 "operations": remaining,
                 "writes": pending["writes"] if pending else writes,
+                **({"playback_baselines": playback_baselines} if playback_baselines else {}),
             }
             if remaining
             else None
@@ -258,7 +277,13 @@ def reconcile_run(
             ),
             "curation_before": previous,
             "curation_after_if_applied": next_curation,
-            "planner_settings": {"inbox_cap": settings.inbox_cap, "undo_days": settings.undo_days},
+            "planner_settings": {
+                "inbox_cap": settings.inbox_cap,
+                "undo_days": settings.undo_days,
+                "playback_preferences": [
+                    pair.model_dump() for pair in settings.playback_preferences
+                ],
+            },
         }
     names = {p.id: p.name for p in m.playlists.values()} if not pending else {}
     out.review_items = [
@@ -311,6 +336,44 @@ def reconcile_run(
         except Exception as exc:
             log.warning("quick_likes_anchor_failed", error_type=type(exc).__name__)
     return out
+
+
+def _check_playback(settings, spotify, live, plan, baselines, *, recovering):
+    observed = metadata.observations(live)
+    holds = live.raw.get("availability_holds", [])
+    checked = set()
+    for action in plan:
+        if action.reason != playback.REASON:
+            continue
+        pair = PlaybackPreference.model_validate(action.row["pair"])
+        pid = pair.playlist_id
+        if pair not in settings.playback_preferences:
+            return f"{pid}: playback preference changed during recovery"
+        playlist = live.playlists.get(pid)
+        if issue := playback.problem(pair, playlist, observed, holds):
+            return f"{pid}: playback preference paused: {issue}"
+        if pid in checked:
+            continue
+        checked.add(pid)
+        if recovering:
+            if pid not in baselines:
+                return f"{pid}: playback preference recovery has no original membership"
+            baseline = set(baselines[pid])
+            actual = {item.uri for item in playlist.items}
+            edits = [item for item in plan if item.playlist_id == pid]
+            adds = {item.uri for item in edits if item.kind in {"add_item", "readd_item"}}
+            removes = {item.uri for item in edits if item.kind in {"remove_item", "readd_item"}}
+            if (
+                len(actual) != len(playlist.items)
+                or actual - baseline - adds
+                or baseline - actual - removes
+            ):
+                return f"{pid}: playback preference recovery found unexpected membership changes"
+        else:
+            expected = action.row["snapshot_id"]
+            if not expected or spotify.get_playlist(pid).get("snapshot_id") != expected:
+                return f"{pid}: playlist changed before applying playback preference"
+    return None
 
 
 def _curated(m: Mirror, live) -> set[tuple[str, str]]:

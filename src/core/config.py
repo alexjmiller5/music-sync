@@ -5,9 +5,31 @@ never at import time, so tests run without secrets.
 """
 
 from datetime import datetime
+from typing import Annotated
 
-from pydantic import field_validator
+from pydantic import BaseModel, ConfigDict, StringConstraints, field_validator
 from pydantic_settings import BaseSettings
+
+from core.model import ISRC_RE
+
+
+class PlaybackPreference(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    playlist_id: Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9]+$")]
+    recognized_isrc: Annotated[str, StringConstraints(pattern=ISRC_RE)]
+    preferred_isrc: Annotated[str, StringConstraints(pattern=ISRC_RE)]
+    preferred_track_id: Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9]+$")]
+
+
+def validate_playback_preferences(values):
+    tracks = set()
+    for pair in values:
+        keys = {(pair.playlist_id, pair.recognized_isrc), (pair.playlist_id, pair.preferred_isrc)}
+        if len(keys) != 2 or keys & tracks:
+            raise ValueError("playback preferences must be one-to-one within each playlist")
+        tracks.update(keys)
+    return values
 
 
 def auto_like_since(value: str | None) -> str | None:
@@ -42,6 +64,7 @@ class Settings(BaseSettings):
     workspace: str = "default"
     quick_likes_enabled: bool = False
     shazam_auto_like_since: str | None = None
+    playback_preferences: tuple[PlaybackPreference, ...] = ()
     flags_task_config: dict | None = None
     # Soma task binding for "Reconcile capture" tasks; falls back to flags_task_config.
     capture_task_config: dict | None = None
@@ -50,3 +73,8 @@ class Settings(BaseSettings):
     @classmethod
     def validate_auto_like_since(cls, value):
         return auto_like_since(value)
+
+    @field_validator("playback_preferences")
+    @classmethod
+    def validate_preferences(cls, values):
+        return validate_playback_preferences(values)

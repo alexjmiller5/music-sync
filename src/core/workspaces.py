@@ -18,12 +18,14 @@ import os
 import re
 
 from cryptography.fernet import Fernet
+from pydantic import TypeAdapter
 
 from core import archive
-from core.config import Settings, auto_like_since
+from core.config import Settings, PlaybackPreference, auto_like_since, validate_playback_preferences
 
 REGISTRY_KEY = "music-sync/workspaces.json.gz"
 DEFAULT = "default"
+PLAYBACK = TypeAdapter(tuple[PlaybackPreference, ...])
 
 
 def _task_binding(value):
@@ -31,6 +33,12 @@ def _task_binding(value):
     if parsed is not None and not isinstance(parsed, dict):
         raise ValueError("flags_task_config must be a JSON object or null")
     return parsed
+
+
+def _playback_preferences(value):
+    return validate_playback_preferences(
+        PLAYBACK.validate_json(value) if isinstance(value, str) else PLAYBACK.validate_python(value)
+    )
 
 
 USER_FIELDS = {
@@ -47,6 +55,7 @@ USER_FIELDS = {
     "undo_days": int,
     "flags_task_config": _task_binding,
     "capture_task_config": _task_binding,
+    "playback_preferences": _playback_preferences,
 }
 SECRET_FIELDS = {"spotify_refresh_token", "soma_hub_token", "notion_token"}
 # Not a Settings field: the default workspace keeps the RECONCILE_ENABLED env gate.
@@ -112,9 +121,19 @@ def save(settings: Settings, workspace: str, **fields) -> None:
     allowed = {**USER_FIELDS, **FLAGS}
     if bad := sorted(set(fields) - set(allowed)):
         raise InvalidWorkspace(f"not workspace fields: {bad}; allowed {sorted(allowed)}")
+    if "playback_preferences" in fields:
+        current = settings.model_copy(update={"workspace": workspace})
+        pending = archive.get(current, archive.pending_key(current))
+        if pending and json.loads(gzip.decompress(pending)) is not None:
+            raise InvalidWorkspace("playback preferences cannot change during pending recovery")
     registry = _registry(settings)
     record = registry.get(workspace, {})
-    record.update({k: allowed[k](v) for k, v in fields.items()})
+    update = {k: allowed[k](v) for k, v in fields.items()}
+    if "playback_preferences" in update:
+        update["playback_preferences"] = PLAYBACK.dump_python(
+            update["playback_preferences"], mode="json"
+        )
+    record.update(update)
     registry[workspace] = record
     _write(settings, registry)
 
@@ -133,6 +152,8 @@ def settings_for(base: Settings, workspace: str) -> Settings:
     if record is None and workspace != DEFAULT:
         raise UnknownWorkspace(workspace)
     update = {k: v for k, v in (record or {}).items() if k in USER_FIELDS}
+    if "playback_preferences" in update:
+        update["playback_preferences"] = _playback_preferences(update["playback_preferences"])
     return base.model_copy(update={**update, "workspace": workspace})
 
 
