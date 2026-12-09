@@ -1,7 +1,7 @@
 [project]
 name = "music-sync"
 version = "0.1.0"
-description = "Two-way Spotify <-> Notion playlist sync"
+description = "Sync Spotify playlists with a Soma music catalog"
 requires-python = ">=3.13"
 dependencies = [
     "boto3>=1.43.90",

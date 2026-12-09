@@ -57,7 +57,7 @@ def replay_env(monkeypatch):
         hub.objects[key] = bytes(data)
 
     def forbidden(*args, **kwargs):
-        pytest.fail("unexpected Spotify/provider/Notion call")
+        pytest.fail("unexpected Spotify/provider call")
 
     hub.push = push
     monkeypatch.setattr(archive, "get", lambda s, k: hub.objects.get(k))

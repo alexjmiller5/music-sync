@@ -19,8 +19,8 @@ runs in tests, locally, or on any future platform.
 - Spotify uses its own Music Sync developer app and OAuth refresh grant. Never
   reuse a terminal client or another service's client credentials. Development
   Mode quota is shared across the owning developer account, even with separate apps.
-- `flags_task_config` optionally selects Soma flag tasks. Runtime title,
-  project/default values, columns and open statuses stay in the workspace.
+- New flag batches require the workspace’s `flags_task_config` Soma binding.
+  Title, project defaults, columns and open statuses stay in the workspace.
   `soma_flags.py` retains per-workspace notification batches in the existing
   project-owned R2 recovery bucket under `music-sync/flag-tasks/`. Conditional
   notes appends merge only after definitive conflicts; unknown write outcomes
@@ -31,12 +31,6 @@ runs in tests, locally, or on any future platform.
   one app-managed active section above the retained notes. A successful complete
   observation resolves absent issues, while partial reports can only add or
   refresh issues. Historical batches remain in the recovery store.
-- Notion uses the dedicated Music Sync connection stored in this project's ENV
-  item. Its read, insert and update capabilities cover the Tasks database and
-  this project's page for flag tasks and their project relation. No user
-  information, comments or agent access is enabled. Notion applies capabilities
-  across all granted content; the app updates only its own flag tasks. Never
-  substitute the agent's integration or grant the entire Projects database.
 - Reconcile, legacy capture and capture-client issue/revoke use Modal proxy
   auth (`Modal-Key` + `Modal-Secret`). The consumer capture endpoint is public
   at the Modal edge and requires an app-issued capture-only Bearer token. Only
@@ -209,7 +203,7 @@ runs in tests, locally, or on any future platform.
   existing metadata. Multiple current aliases cannot choose an auto-like target.
 - Dry-run responses include structured `planned` actions with recording and
   playlist identity, reason and proposed changes; `applied` is confirmed work
-  only. No Spotify/hub/archive/Notion writes occur during dry runs.
+  only. No Spotify, Soma or archive writes occur during dry runs.
 - Observed Spotify base fields use `metadata.observation_actions` in reconcile,
   observation import and capture. Display fields retain per-field archive
   evidence (`takeout` / `evidence_of`, timestamp in `detail.observed_at`).
@@ -400,14 +394,14 @@ runs in tests, locally, or on any future platform.
   (`Settings()`), exactly as before. Any other workspace is one entry in the
   `music-sync/workspaces.json.gz` R2 registry (`core/workspaces.py`) that
   overrides the per-user Settings fields (Spotify refresh token, market,
-  soma hub, Notion flags target, limits) via
+  Soma hub and task bindings, limits) via
   `workspaces.settings_for(base, id)`; the Spotify developer app and R2 bucket
   are shared app infrastructure. `Settings.workspace` names the active one.
-- Workspace secrets (`spotify_refresh_token`, `soma_hub_token`,
-  `notion_token`) are Fernet-encrypted at rest with `WORKSPACE_SECRET_KEY`
+- Workspace secrets (`spotify_refresh_token`, `soma_hub_token`) are Fernet-encrypted at rest with `WORKSPACE_SECRET_KEY`
   (ENV item, Modal secret `music-sync`); other fields stay plain. Saving a
   secret without the key is refused, and any save rewrites the whole registry,
-  re-encrypting a legacy plaintext value. Losing or rotating the key means
+  re-encrypting legacy plaintext values for active secret fields. Unsupported stored
+  fields are kept opaque and omitted from operator output. Losing or rotating the key means
   re-entering every workspace's secrets.
 - Capture clients carry their workspace; the consumer capture runs entirely
   in it (resolve, capture, hub, flags). Pending-reconcile intent is per
@@ -422,7 +416,7 @@ runs in tests, locally, or on any future platform.
   redirect URI registered on the Spotify app; Development Mode needs the
   person's Spotify email on the app's user allowlist. No developer script or
   credential is part of a user's approval.
-- Onboarding a person: `just workspace set <id>` (their hub + Notion on
+- Onboarding a person: `just workspace set <id>` (their Soma hub and task bindings on
   stdin), send `just workspace connect-link <id>`, then
   `just clients issue "<device>" <id>` for each Cochlea device.
 
@@ -440,7 +434,7 @@ src/core/
   rules.py                   rule JSON validation, -> SQL, -> description
   reconcile.py                pure diff: (mirror, live) -> list of actions
   actions.py                 apply actions to Spotify and the hub; run log
-  flags.py                   batch flags into one Notion Chore task (idempotent batch marker)
+  flags.py                   deliver retained flag batches to Soma
   soma_flags.py              Soma flag batches and quiet review rows
   capture.py                  /capture: resolve a Shazam result, add to inbox, record the edge
   curation.py                 liked/curated transitions, auto-like intent, unlike exceptions

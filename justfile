@@ -37,7 +37,7 @@ deploy: test sync-secrets
 clients action arg="" ws="":
     uv run scripts/capture_clients.py {{action}} {{quote(arg)}} {{ws}}
 
-# Workspaces (another person's Spotify, hub and Notion): `list`, `show <id>`,
+# Workspaces (another person's Spotify and Soma): `list`, `show <id>`,
 # `set <id>` (KEY=VALUE on stdin), `connect-link <id>` (Connect Spotify invite)
 [positional-arguments]
 workspace action *args:

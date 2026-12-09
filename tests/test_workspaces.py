@@ -1,4 +1,4 @@
-"""Workspaces: whose Spotify, catalog hub and Notion a capture or reconcile acts for."""
+"""Workspaces: whose Spotify and Soma a capture or reconcile uses."""
 
 import gzip
 import json
@@ -47,7 +47,7 @@ def test_app_fields_and_unknown_names_are_refused(settings, objects):
     with pytest.raises(workspaces.InvalidWorkspace, match="spotify_client_secret"):
         workspaces.save(settings, "friend", spotify_client_secret="x")
     with pytest.raises(workspaces.InvalidWorkspace):
-        workspaces.save(settings, "Bad Id", notion_token="x")
+        workspaces.save(settings, "Bad Id", spotify_market="GB")
 
 
 def test_unknown_workspace_is_an_error(settings, objects):
@@ -67,7 +67,7 @@ def test_ids_and_summary_never_show_secret_values(settings, objects):
 def test_reconcile_gate(settings, objects, monkeypatch):
     monkeypatch.setenv("RECONCILE_ENABLED", "1")
     assert workspaces.reconcile_enabled(workspaces.settings_for(settings, "default"))
-    workspaces.save(settings, "friend", notion_token="n")
+    workspaces.save(settings, "friend", spotify_market="GB")
     assert not workspaces.reconcile_enabled(workspaces.settings_for(settings, "friend"))
     workspaces.save(settings, "friend", reconcile_enabled="true")
     assert workspaces.reconcile_enabled(workspaces.settings_for(settings, "friend"))
@@ -75,19 +75,19 @@ def test_reconcile_gate(settings, objects, monkeypatch):
 
 def test_pending_reconcile_state_is_per_workspace(settings, objects):
     assert archive.pending_key(workspaces.settings_for(settings, "default")) == archive.PENDING_KEY
-    workspaces.save(settings, "friend", notion_token="n")
+    workspaces.save(settings, "friend", spotify_market="GB")
     assert archive.pending_key(workspaces.settings_for(settings, "friend")) == (
         "music-sync/workspaces/friend/pending-reconcile.json.gz"
     )
 
 
 def test_registry_is_one_gzipped_json_object_with_secrets_encrypted(settings, objects):
-    workspaces.save(settings, "friend", notion_token="n-secret", spotify_market="GB")
+    workspaces.save(settings, "friend", soma_hub_token="hub-secret", spotify_market="GB")
     stored = json.loads(gzip.decompress(objects[workspaces.REGISTRY_KEY]))
     assert stored["friend"]["spotify_market"] == "GB"
-    assert stored["friend"]["notion_token"].startswith("fernet:")
-    assert b"n-secret" not in gzip.decompress(objects[workspaces.REGISTRY_KEY])
-    assert workspaces.settings_for(settings, "friend").notion_token == "n-secret"
+    assert stored["friend"]["soma_hub_token"].startswith("fernet:")
+    assert b"hub-secret" not in gzip.decompress(objects[workspaces.REGISTRY_KEY])
+    assert workspaces.settings_for(settings, "friend").soma_hub_token == "hub-secret"
 
 
 def test_legacy_plaintext_secrets_still_load_and_the_next_save_encrypts_them(settings, objects):
@@ -117,7 +117,7 @@ def test_default_record_overrides_env_field_by_field(settings, objects):
 
 
 def test_remove_deletes_only_non_default_records(settings, objects):
-    workspaces.save(settings, "friend", notion_token="n")
+    workspaces.save(settings, "friend", spotify_market="GB")
     assert workspaces.remove(settings, "friend") is True
     assert workspaces.remove(settings, "friend") is False
     assert workspaces.remove(settings, "default") is False
@@ -125,15 +125,36 @@ def test_remove_deletes_only_non_default_records(settings, objects):
         workspaces.settings_for(settings, "friend")
 
 
-def test_flag_task_binding_roundtrips_through_workspace_without_notion_credentials(
-    settings, objects
-):
+def test_flag_task_binding_roundtrips_through_workspace(settings, objects):
     binding = {"table": "items", "title": "Flags", "columns": {"notes": "body"}}
-    workspaces.save(settings, "friend", flags_task_config=json.dumps(binding), notion_token="")
+    workspaces.save(settings, "friend", flags_task_config=json.dumps(binding))
     loaded = workspaces.settings_for(settings, "friend")
-    assert loaded.flags_task_config == binding and loaded.notion_token == ""
+    assert loaded.flags_task_config == binding
     workspaces.save(settings, "friend", flags_task_config=None)
     assert workspaces.settings_for(settings, "friend").flags_task_config is None
+
+
+def test_retired_workspace_fields_stay_opaque_and_do_not_appear_in_admin(settings, objects):
+    retired = {
+        "notion_token": "fernet:old-key-ciphertext",
+        "notion_tasks_data_source_id": "old-table",
+        "notion_project_page_id": "old-project",
+    }
+    record = {**retired, "spotify_market": "GB"}
+    objects[workspaces.REGISTRY_KEY] = gzip.compress(json.dumps({"friend": record}).encode())
+
+    assert workspaces.settings_for(settings, "friend").spotify_market == "GB"
+    assert workspaces.summary(settings, "friend") == {
+        "workspace": "friend",
+        "set": ["spotify_market"],
+        "spotify_market": "GB",
+    }
+    with pytest.raises(workspaces.InvalidWorkspace, match="notion_token"):
+        workspaces.save(settings, "friend", notion_token="new")
+    workspaces.save(settings, "friend", spotify_market="US")
+
+    stored = json.loads(gzip.decompress(objects[workspaces.REGISTRY_KEY]))
+    assert stored["friend"] == {**retired, "spotify_market": "US"}
 
 
 def test_quick_likes_is_opt_in_and_false_is_not_truthy(settings, monkeypatch):

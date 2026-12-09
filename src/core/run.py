@@ -88,7 +88,7 @@ def reconcile_run(
             dry_run=dry_run,
             errors=[f"Spotify refresh token {e}: re-mint with scripts/spotify_auth.py"],
         )
-        if not dry_run:
+        if not dry_run and writes:
             flags.file(settings, http, [], out.errors, today, False)
         return out
     if pending:

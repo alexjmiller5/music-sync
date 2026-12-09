@@ -45,7 +45,7 @@ src/core/         business logic (plain Python, portable, no Modal imports)
   rules.py            rule JSON validation, -> SQL, -> description
   reconcile.py         pure diff: (mirror, live) -> list of actions
   actions.py          apply actions to Spotify and the hub; run log
-  flags.py            batch flags into one Notion Chore task
+  flags.py            deliver retained flag batches to Soma
   capture.py           /capture: resolve a Shazam result, add to inbox, record the edge
   capture_clients.py   capture-only credentials and idempotent delivery receipts
   config.py           Settings (env vars only)
@@ -176,7 +176,7 @@ over recovered even when other fields are filled. Dry-run counters describe
 the proposal and `applied` stays empty. Failed plans are reported conservatively
 as failed for affected rows; `applied` separately records confirmed fills.
 Repeating a completed replay makes no further writes, including provenance or
-timestamps. Dry runs write nothing to the hub, archives, Spotify or Notion.
+timestamps. Dry runs write nothing to Soma, archives or Spotify.
 
 Replay checkpoints use the existing pending object with `intent=metadata_replay`.
 Pending reconciliation blocks replay with HTTP 409. A pending replay blocks
@@ -194,7 +194,7 @@ recovery.
 ```
 
 Response: `{"ok": true, "message": "<title> by <artist> added to new songs", "isrc": "..."}`
-on success, or `{"ok": false, "message": "..."}` with a flag filed to Notion
+on success, or `{"ok": false, "message": "..."}` with a best-effort flag filed to Soma
 when the track can't be matched on Spotify. An expired Spotify refresh token
 returns `503` and also files a flag.
 
@@ -314,7 +314,7 @@ Cochlea saves to its Keychain and verifies. `just clients revoke
 
 Music Sync can act for more than one person without a user database. The
 operator's own setup is the `default` workspace (env). Another person is a
-workspace record holding their soma hub, Notion target and limits, plus
+workspace record holding their Soma hub, task bindings and limits, plus
 the Spotify refresh token they grant themselves through a **Connect Spotify**
 link (`just workspace connect-link <id>`). Their Cochlea devices get
 tokens bound to that workspace (`just clients issue "<device>" <id>`).
@@ -499,12 +499,9 @@ baselines wait until it finishes. The one sanctioned exit is
 import (it never touched Spotify) with a fresh plan; it refuses any mutation,
 replay or package checkpoint. Never delete the pending object to bypass recovery.
 
-**Flags and review.** Run problems (unknown playlists, duplicate occurrences,
-rule errors, missing IDs, errors) are batched into one open task per day of
-identical text: a Soma task row when `flags_task_config` is set for the
-workspace (`just workspace set <id>` with `FLAGS_TASK_CONFIG={...}`), otherwise
-the Notion "Music Sync flags" Chore task through the dedicated integration.
-Both are idempotent on retry. Unlike-while-curated review items become their own
+**Flags and review.** Run problems go to the workspace’s open Soma flag task.
+Set the destination with `just workspace set <id>` and `FLAGS_TASK_CONFIG={...}`.
+A retained batch is idempotent on retry. Unlike-while-curated review items become their own
 quiet task rows (above). Observation imports return their flags to the operator
 instead of filing them.
 
@@ -520,7 +517,7 @@ backup and post-write readback keys in its receipt, and the renamed
 with `op run --env-file=.env.tpl -- uv run scripts/spotify_auth.py` (default
 workspace) or send a new `just workspace connect-link <id>`; re-minting is also
 how a token gains a newly requested scope (covers need `ugc-image-upload`). The hub token
-(`music-sync-storage`), the dedicated Notion integration secret and the R2 token
+(`music-sync-storage`) and the R2 token
 are fields of `Music Sync ENV`; rotate the credential at its owner, update the
 field, then `just sync-secrets`. The Modal CI token is re-minted by
 `op-project-bootstrap` (`scripts/provision.py`).
@@ -551,7 +548,7 @@ recognitions create-only with explicitly estimated dates.
    op run --env-file=.env.tpl -- uv run scripts/spotify_auth.py
    ```
    Spotify expires this refresh token every 180 days. A run that sees
-   `invalid_grant` flags it in Notion and stops; re-mint with the command
+   `invalid_grant` reports the error and stops; a mutating reconcile also files a Soma flag; re-mint with the command
    above. Use `--no-browser` for a remote browser and forward its loopback
    port 43821 to the machine running this command (8080 is the local Connect API).
 
@@ -736,11 +733,12 @@ field directly into the credential store or process environment.
 
 ## Soma flag tasks
 
-`FLAGS_TASK_CONFIG` optionally selects a Soma destination for flag tasks.
-The same JSON object can be set as `flags_task_config` through the workspace
-operator interface; JSON `null` restores the existing Notion destination. The
-binding contains the catalog table, semantic column mapping, title, creation
-defaults and open-status labels. Soma mode does not require Notion credentials.
+New flag batches require `FLAGS_TASK_CONFIG`. Set the same JSON object as
+`flags_task_config` through the workspace operator interface. An absent binding
+or explicit JSON `null` reports a configuration error when a new batch needs a
+destination. Pending batches keep their stored Soma binding. The binding
+contains the catalog table, semantic column mapping, title, creation defaults
+and open-status labels.
 
 The existing serialized worker owns flag receipts under
 `music-sync/flag-tasks/` in Music Sync's recovery bucket. It uses the workspace's
@@ -755,9 +753,8 @@ revision. Conditional patches preserve concurrent user edits. A lost response is
 resolved by the retained marker; a newer row without that proof is reported as
 ambiguous, never blindly appended again. New task IDs and their first payload are
 stable across retries, including completed/deleted targets. Pending batches are
-recovered even when the next reconcile produces no flags. Text is not truncated
-to Notion's property limit. Observation and dry-run callers do not invoke the
-writer.
+recovered even when the next reconcile produces no flags. Observation and
+dry-run callers return flags without filing tasks.
 
 Binding shape for the Soma `tasks` table:
 

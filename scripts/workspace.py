@@ -10,13 +10,13 @@
 
 `default` is the operator's own workspace, configured by env. Any other one is
 a record in the app's state overriding the per-user fields: SPOTIFY_MARKET,
-SOMA_HUB_URL, SOMA_HUB_TOKEN, NOTION_TOKEN, NOTION_TASKS_DATA_SOURCE_ID,
-NOTION_PROJECT_PAGE_ID, INBOX_CAP, UNDO_DAYS, RECONCILE_ENABLED (its own
+SOMA_HUB_URL, SOMA_HUB_TOKEN, FLAGS_TASK_CONFIG, CAPTURE_TASK_CONFIG,
+INBOX_CAP, UNDO_DAYS, RECONCILE_ENABLED (its own
 switch; the app-wide RECONCILE_ENABLED must also be on). The Spotify refresh
 token comes from the person approving Music Sync through `connect-link` (add
 their Spotify email to the app's user allowlist in the Spotify dashboard
 first). Values go on stdin, never as arguments. A new person = `set` their
-hub/Notion, send the connect link, then `just clients issue "<device>" <id>`.
+Soma hub and task bindings, send the connect link, then `just clients issue "<device>" <id>`.
 PLAYBACK_PREFERENCES is an optional JSON array for opt-in smart playlist playback.
 See the README for fields and preview and recovery behavior.
 

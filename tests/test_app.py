@@ -34,7 +34,7 @@ def test_flag_quietly_swallows_a_filing_failure(settings, monkeypatch):
     from core import flags
 
     def boom(*args, **kwargs):
-        raise RuntimeError("notion outage")
+        raise RuntimeError("flag delivery outage")
 
     monkeypatch.setattr(flags, "file", boom)
     assert app._flag_quietly(settings, ["a flag"], ["an error"]) is None

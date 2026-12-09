@@ -175,6 +175,8 @@ def file_life(settings, http, flags, errors, today, complete=None, observation=N
     identity = json.dumps(batch, ensure_ascii=False, separators=(",", ":"))
     digest = hashlib.sha256(identity.encode()).hexdigest()
     if digest not in state["batches"]:
+        if settings.flags_task_config is None:
+            raise ValueError("Soma flag task binding is required for new flag batches")
         binding = copy.deepcopy(settings.flags_task_config)
         col = binding["columns"]
         rows = _rows(hub, binding, {col["title"]: binding["title"]})

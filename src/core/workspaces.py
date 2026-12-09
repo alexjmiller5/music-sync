@@ -1,13 +1,12 @@
-"""Workspaces: whose Spotify, catalog hub and Notion a capture or reconcile
-acts for.
+"""Workspaces: whose Spotify and Soma a capture or reconcile uses.
 
 `default` is the operator's own and is configured entirely by env
 (`Settings()`), exactly as before workspaces existed. Any other workspace is a
 record in the app's own R2 state (one registry object) that overrides the
 per-user Settings fields: its Spotify refresh token (from Connect Spotify,
-core/spotify_connect.py), its soma hub, its Notion flags target, its
-limits. Secret fields are encrypted at rest with WORKSPACE_SECRET_KEY. The
-app's Spotify developer app and R2 bucket are app infrastructure every
+core/spotify_connect.py), its Soma hub and task bindings, and its limits.
+Secret fields are encrypted at rest with WORKSPACE_SECRET_KEY. The app’s
+Spotify developer app and R2 bucket are app infrastructure every
 workspace shares. Adding a person = one record + a Connect Spotify link
 + capture clients bound to it; no user database, no code change.
 """
@@ -48,16 +47,13 @@ USER_FIELDS = {
     "spotify_market": str,
     "soma_hub_url": str,
     "soma_hub_token": str,
-    "notion_token": str,
-    "notion_tasks_data_source_id": str,
-    "notion_project_page_id": str,
     "inbox_cap": int,
     "undo_days": int,
     "flags_task_config": _task_binding,
     "capture_task_config": _task_binding,
     "playback_preferences": _playback_preferences,
 }
-SECRET_FIELDS = {"spotify_refresh_token", "soma_hub_token", "notion_token"}
+SECRET_FIELDS = {"spotify_refresh_token", "soma_hub_token"}
 # Not a Settings field: the default workspace keeps the RECONCILE_ENABLED env gate.
 FLAGS = {"reconcile_enabled": lambda v: str(v).lower() in {"1", "true", "yes"}}
 ID = re.compile(r"[a-z0-9][a-z0-9-]{0,31}")
@@ -175,7 +171,12 @@ def summary(settings: Settings, workspace: str) -> dict:
     registry = _registry(settings)
     if workspace not in registry:
         raise UnknownWorkspace(workspace)
-    record = registry[workspace]
+    # Retain legacy registry entries on disk without exposing them to callers.
+    record = {
+        key: value
+        for key, value in registry[workspace].items()
+        if key in USER_FIELDS or key in FLAGS
+    }
     return {
         "workspace": workspace,
         "set": sorted(record),

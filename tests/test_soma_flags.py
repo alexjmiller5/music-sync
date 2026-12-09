@@ -125,6 +125,31 @@ def test_timeout_after_append_recovers_from_retained_marker(setup):
     assert len(server.writes) == 1 and server.rows["adopted"]["body"].count("Flag A") == 1
 
 
+@pytest.mark.parametrize("values", [[], ["New flag"]])
+def test_missing_binding_never_uses_another_destination(setup, values):
+    settings, server, http, saved = setup
+    unbound = settings.model_copy(update={"flags_task_config": None})
+    if values:
+        with pytest.raises(ValueError, match="Soma flag task binding"):
+            flags.file(unbound, http, values, [], "2026-01-01")
+    else:
+        assert flags.file(unbound, http, [], [], "2026-01-01") is None
+    assert not server.writes and not saved
+
+
+def test_retained_batch_recovers_with_its_own_binding_after_configuration_is_removed(setup):
+    settings, server, http, _ = setup
+    existing(server)
+    server.lose = True
+    with pytest.raises(HubError):
+        send(setup)
+    unbound = settings.model_copy(update={"flags_task_config": None})
+
+    assert flags.file(unbound, http, [], [], "2026-01-02") == "adopted"
+    assert len(server.writes) == 1
+    assert server.rows["adopted"]["body"].count("Flag A") == 1
+
+
 def test_concurrent_notes_edit_is_merged_after_definitive_conflict(setup):
     _, server, _, _ = setup
     existing(server)
@@ -199,16 +224,6 @@ def test_multiple_open_candidates_fail_before_any_write(setup):
     with pytest.raises(RuntimeError, match="multiple open"):
         send(setup)
     assert not server.writes and saved == {}
-
-
-def test_life_only_settings_do_not_require_retired_notion_credentials(settings):
-    from core.config import Settings
-
-    values = settings.model_dump(
-        exclude={"notion_token", "notion_tasks_data_source_id", "notion_project_page_id"}
-    )
-    configured = Settings(**{**values, "flags_task_config": CONFIG})
-    assert configured.notion_token == "" and configured.flags_task_config == CONFIG
 
 
 REVIEW = {

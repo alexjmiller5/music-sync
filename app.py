@@ -481,7 +481,7 @@ def _deliver_queued(client_id: str, payload: dict, received_at: str):
 
     base = Settings()
     capture_clients.require_active(base, client_id)
-    # The client's workspace decides whose Spotify, hub and Notion this touches.
+    # The client's workspace decides which Spotify and Soma accounts this touches.
     settings = workspaces.settings_for(base, capture_clients.client_workspace(base, client_id))
     # A pending reconcile, replay or package checkpoint goes first: wait before any
     # Spotify call (the drain keeps the capture queued and stops).
@@ -806,7 +806,7 @@ def _metadata_replay(body: dict):
 
 
 def _flag_quietly(settings, flags: list[str], errors: list[str]) -> None:
-    """flags.file (Notion) can fail on its own; never let that turn the
+    """Soma flag delivery can fail on its own; never let that turn the
     documented capture response into an opaque 500."""
     from datetime import date
 

@@ -48,9 +48,6 @@ class Settings(BaseSettings):
     spotify_market: str = "US"
     soma_hub_url: str
     soma_hub_token: str
-    notion_token: str = ""
-    notion_tasks_data_source_id: str = ""
-    notion_project_page_id: str = ""
     r2_account_id: str
     r2_bucket: str
     r2_api_token: str

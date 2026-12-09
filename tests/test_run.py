@@ -1,5 +1,6 @@
 from datetime import datetime, timezone
 from copy import deepcopy
+from unittest.mock import ANY
 import gzip
 import json
 
@@ -51,17 +52,26 @@ def test_incomplete_liked_http_page_stops_before_any_mutation(settings, mocker):
     file.assert_not_called()
 
 
-def test_invalid_grant_becomes_flag_and_stops(settings, mocker):
-    filed = mocker.patch("core.run.flags.file", return_value="page")
+@pytest.mark.parametrize(
+    ("dry_run", "writes", "should_file"),
+    [(False, True, True), (True, True, False), (False, False, False)],
+)
+def test_invalid_grant_respects_flag_delivery_mode(settings, mocker, dry_run, writes, should_file):
+    mocker.patch("core.run.metadata.require_observed_contract")
+    filed = mocker.patch("core.run.flags.file", return_value="task")
     log = run.reconcile(
         settings,
-        dry_run=True,
+        dry_run=dry_run,
+        writes=writes,
         now=datetime(2026, 9, 8, tzinfo=timezone.utc),
         spotify=DeadSpotify(),
         hub=object(),
     )
     assert log.errors and "invalid_grant" in log.errors[0]
-    filed.assert_not_called()  # dry-run must never file a real task
+    if should_file:
+        filed.assert_called_once_with(settings, ANY, [], log.errors, "2026-09-08", False)
+    else:
+        filed.assert_not_called()
 
 
 class LiveSpotify:
@@ -252,7 +262,7 @@ def test_pending_replay_blocks_reconcile_before_spotify_setup(
     )
 
     def forbidden(*args, **kwargs):
-        pytest.fail("pending replay reached Spotify, hub, Notion or archive write")
+        pytest.fail("pending replay reached Spotify, hub or archive write")
 
     monkeypatch.setattr(run.archive, "get", lambda *args: pending)
     monkeypatch.setattr(run.archive, "put", forbidden)

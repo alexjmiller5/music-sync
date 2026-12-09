@@ -35,7 +35,7 @@ def _token_http(captured):
 
 
 def test_invite_leads_to_spotify_with_this_app_and_state(settings, objects):
-    workspaces.save(settings, "friend", notion_token="n")
+    workspaces.save(settings, "friend", spotify_market="GB")
     invite = sc.issue_invite(settings, "friend", NOW)
     url = urlsplit(sc.authorize_url(settings, invite, REDIRECT, NOW))
     q = {k: v[0] for k, v in parse_qs(url.query).items()}
@@ -46,7 +46,7 @@ def test_invite_leads_to_spotify_with_this_app_and_state(settings, objects):
 
 
 def test_callback_stores_the_persons_refresh_token_on_their_workspace(settings, objects):
-    workspaces.save(settings, "friend", notion_token="n")
+    workspaces.save(settings, "friend", spotify_market="GB")
     invite = sc.issue_invite(settings, "friend", NOW)
     captured = []
     wid = sc.complete(settings, invite, "auth-code", REDIRECT, NOW, _token_http(captured))
@@ -62,7 +62,7 @@ def test_callback_stores_the_persons_refresh_token_on_their_workspace(settings, 
 
 
 def test_an_invite_works_once(settings, objects):
-    workspaces.save(settings, "friend", notion_token="n")
+    workspaces.save(settings, "friend", spotify_market="GB")
     invite = sc.issue_invite(settings, "friend", NOW)
     sc.complete(settings, invite, "c1", REDIRECT, NOW, _token_http([]))
     with pytest.raises(sc.InvalidInvite):
@@ -72,7 +72,7 @@ def test_an_invite_works_once(settings, objects):
 
 
 def test_expired_and_unknown_invites_are_refused(settings, objects):
-    workspaces.save(settings, "friend", notion_token="n")
+    workspaces.save(settings, "friend", spotify_market="GB")
     invite = sc.issue_invite(settings, "friend", NOW, ttl=timedelta(hours=1))
     with pytest.raises(sc.InvalidInvite):
         sc.authorize_url(settings, invite, REDIRECT, NOW + timedelta(hours=2))
