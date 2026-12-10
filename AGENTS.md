@@ -99,6 +99,9 @@ runs in tests, locally, or on any future platform.
   (playlist covers under `raw/spotify-covers/`) using the scoped hub token. This is an
   approved shared-service contract; no Soma R2 credentials reach this app.
   Recovery state belongs to this project's `music-sync-state` R2 bucket.
+  Operational logs belong there under `music-sync/logs/`. For historical
+  references, `manifests/soma-archive-migration.json` maps old Soma keys to
+  the project-owned objects and their checksums.
   Capture-client hashes live at `music-sync/capture-clients.json.gz`; durable
   delivery state lives below `music-sync/capture-receipts/`, keyed by client
   and capture UUID. A selected Spotify track with a valid ISRC, track ID and
