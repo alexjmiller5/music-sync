@@ -15,8 +15,9 @@ def test_r2_access_key_field_follows_token_mint(capsys, monkeypatch):
 def test_r2_access_key_lookup_is_read_only_paginated_and_unambiguous(matches, capsys, monkeypatch):
     pages = []
 
+    monkeypatch.setenv("CLOUDFLARE_ACCOUNT_ID", "account")
     def handler(req):
-        assert req.method == "GET" and req.url.path == "/user/tokens"
+        assert req.method == "GET" and req.url.path == "/accounts/account/tokens"
         page = int(req.url.params["page"])
         pages.append(page)
         rows = (
@@ -43,6 +44,7 @@ def test_r2_access_key_lookup_is_read_only_paginated_and_unambiguous(matches, ca
 def test_r2_mint_creates_owned_bucket_without_revoking_existing_credentials(monkeypatch):
     calls = []
 
+    monkeypatch.setenv("CLOUDFLARE_ACCOUNT_ID", "account")
     def handler(req):
         calls.append(req)
         assert req.method != "DELETE"
@@ -65,6 +67,8 @@ def test_r2_mint_creates_owned_bucket_without_revoking_existing_credentials(monk
             return httpx.Response(200, json={"result": []})
         import json
 
+        assert req.url.path == "/accounts/account/tokens"
+        assert json.loads(req.read())["name"] == "music-sync-r2-state-write"
         policy = json.loads(req.read())["policies"][0]
         assert policy["resources"] == {
             "com.cloudflare.edge.r2.bucket.account_default_music-sync-state": "*"
@@ -80,8 +84,9 @@ def test_r2_mint_creates_owned_bucket_without_revoking_existing_credentials(monk
 
 
 def test_r2_mint_checks_every_token_page_before_creating(monkeypatch):
+    monkeypatch.setenv("CLOUDFLARE_ACCOUNT_ID", "account")
     def handler(req):
-        assert req.method == "GET" and req.url.path == "/user/tokens"
+        assert req.method == "GET" and req.url.path == "/accounts/account/tokens"
         page = int(req.url.params.get("page", 1))
         rows = (
             [{"id": "x", "name": "other"}] if page == 1 else [{"id": "y", "name": provision.NAME}]

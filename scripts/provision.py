@@ -25,7 +25,7 @@ import sys
 import httpx
 
 BUCKET = "music-sync-state"
-NAME = "music-sync-state-r2"
+NAME = "music-sync-r2-state-write"
 OP_CF_TOKEN = "op://4eeyrkqibibn7k4j6rz2fbzvxm/mxxpo6neiz3grdyrjj7rv7nume/credential"
 
 PROJECT = "music-sync"
@@ -72,7 +72,7 @@ def _named_token_ids(client) -> list[str]:
     ids, page = [], 1
     while True:
         body = (
-            client.get("/user/tokens", params={"per_page": 100, "page": page})
+            client.get(f"/accounts/{account_id(client)}/tokens", params={"per_page": 100, "page": page})
             .raise_for_status()
             .json()
         )
@@ -95,7 +95,7 @@ def mint_r2_token() -> str:
     buckets = c.get(bucket_route).raise_for_status().json()["result"]["buckets"]
     if not any(bucket["name"] == BUCKET for bucket in buckets):
         c.post(bucket_route, json={"name": BUCKET}).raise_for_status()
-    groups = c.get("/user/tokens/permission_groups").raise_for_status().json()["result"]
+    groups = c.get(f"/accounts/{account}/tokens/permission_groups").raise_for_status().json()["result"]
     permissions = [
         g
         for g in groups
@@ -105,7 +105,7 @@ def mint_r2_token() -> str:
     if len(permissions) != 2:
         raise RuntimeError("R2 object read and write permissions are both required")
     r = c.post(
-        "/user/tokens",
+        f"/accounts/{account}/tokens",
         json={
             "name": NAME,
             "policies": [

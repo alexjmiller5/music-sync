@@ -560,3 +560,5 @@ album preference never uses Apple Music or Shazam IDs. Raw availability checks a
 replacement candidates are archived with the observation for deterministic replay.
 Preview/digest-guarded packages verify actual Spotify state, including their
 intentional unlikes/removals. No local-file/downloader fallback is part of the app.
+
+Use the `music-sync-r2-state-write` account token for object reads and writes on `music-sync-state` only. Rotate its access key ID and token together.
