@@ -144,7 +144,7 @@ def _playlist_sql(ids, known_ids):
         raise RuleError(f"unknown playlist ID: {', '.join(sorted(missing))}")
     values = ",".join(_q(pid) for pid in ids)
     return (
-        "EXISTS (SELECT 1 FROM playlist_songs ps WHERE ps.isrc = s.id "
+        "EXISTS (SELECT 1 FROM playlist_songs ps WHERE ps.song_id = s.id "
         f"AND ps.deleted_at IS NULL AND ps.playlist_id IN ({values}))"
     )
 
@@ -204,12 +204,12 @@ def to_sql(
             parts.append(f"s.first_year BETWEEN {int(a)} AND {int(b)}")
     if "in_playlist_any" in rule:
         parts.append(
-            "EXISTS (SELECT 1 FROM playlist_songs ps WHERE ps.isrc = s.id AND ps.deleted_at IS NULL AND ps.playlist_id IN (%s))"
+            "EXISTS (SELECT 1 FROM playlist_songs ps WHERE ps.song_id = s.id AND ps.deleted_at IS NULL AND ps.playlist_id IN (%s))"
             % ",".join(_pid(n, playlist_ids) for n in rule["in_playlist_any"])
         )
     if "not_in_playlist" in rule:
         parts.append(
-            "NOT EXISTS (SELECT 1 FROM playlist_songs ps WHERE ps.isrc = s.id AND ps.deleted_at IS NULL AND ps.playlist_id IN (%s))"
+            "NOT EXISTS (SELECT 1 FROM playlist_songs ps WHERE ps.song_id = s.id AND ps.deleted_at IS NULL AND ps.playlist_id IN (%s))"
             % ",".join(_pid(n, playlist_ids) for n in rule["not_in_playlist"])
         )
     if "captured_by" in rule:
@@ -288,7 +288,7 @@ def load_sqlite(mirror: Mirror) -> sqlite3.Connection:
     db = sqlite3.connect(":memory:")
     db.executescript("""
         CREATE TABLE songs (id TEXT PRIMARY KEY, liked INT, liked_at TEXT, first_year INT, deezer_genres TEXT, mb_tags TEXT);
-        CREATE TABLE playlist_songs (id TEXT PRIMARY KEY, playlist_id TEXT, isrc TEXT, deleted_at TEXT);
+        CREATE TABLE playlist_songs (id TEXT PRIMARY KEY, playlist_id TEXT, song_id TEXT, deleted_at TEXT);
         CREATE TABLE captures (isrc TEXT, from_kind TEXT);
     """)
     db.executemany(

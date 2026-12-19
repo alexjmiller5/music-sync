@@ -331,7 +331,7 @@ def capture(
                 {
                     "id": f"{inbox.id}:{isrc}",
                     "playlist_id": inbox.id,
-                    "isrc": isrc,
+                    "song_id": isrc,
                     "spotify_track_id": existing.track_id if existing else tr["id"],
                     "added_at": existing.added_at if existing else now_s,
                     "deleted_at": None,

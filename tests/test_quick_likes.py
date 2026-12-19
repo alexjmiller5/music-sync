@@ -134,7 +134,7 @@ def test_curated_auto_like_observation_does_not_enter_inbox(settings, store):
             {
                 "id": "curated:song",
                 "playlist_id": "curated",
-                "isrc": "USAAA2600001",
+                "song_id": "USAAA2600001",
                 "added_at": "2029-01-01T00:00:00Z",
             }
         ],

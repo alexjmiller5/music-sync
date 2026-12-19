@@ -243,7 +243,7 @@ def test_capture_already_in_inbox(settings, capture_path):
             {
                 "id": "IN:USUM71703861",
                 "playlist_id": "IN",
-                "isrc": "USUM71703861",
+                "song_id": "USUM71703861",
                 "spotify_track_id": "1",
                 "added_at": "t",
                 "deleted_at": None,
@@ -302,7 +302,7 @@ def test_capture_trims_inbox(settings, capture_path):
         {
             "id": f"IN:US{i:010d}"[:15],
             "playlist_id": "IN",
-            "isrc": f"US{i:010d}"[:12],
+            "song_id": f"US{i:010d}"[:12],
             "spotify_track_id": str(i),
             "added_at": items[i]["added_at"],
             "deleted_at": None,
@@ -336,7 +336,7 @@ def test_capture_never_evicts_an_inbox_song_the_catalog_has_not_imported(setting
     cataloged = {
         "id": "IN:US0000000001",
         "playlist_id": "IN",
-        "isrc": "US0000000001",
+        "song_id": "US0000000001",
         "spotify_track_id": "1",
         "added_at": items[1]["added_at"],
         "deleted_at": None,
@@ -364,7 +364,7 @@ def test_capture_first_write_keeps_resolved_and_expiring_metadata(
     member = {
         "id": "IN:USAAA2600002",
         "playlist_id": "IN",
-        "isrc": "USAAA2600002",
+        "song_id": "USAAA2600002",
         "spotify_track_id": "old",
         "added_at": old["added_at"],
         "deleted_at": None,
@@ -724,7 +724,7 @@ def test_queued_capture_uses_only_inbox_context_and_retains_deleted_curation(set
             {
                 "id": "curated:" + old,
                 "playlist_id": "curated",
-                "isrc": old,
+                "song_id": old,
                 "added_at": "2026-08-01T00:00:00.000Z",
                 "deleted_at": "gone",
             }

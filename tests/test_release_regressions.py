@@ -66,7 +66,7 @@ class Store(HubReads):
             self.tables["playlist_songs"][f"P:{A}"] = {
                 "id": f"P:{A}",
                 "playlist_id": "P",
-                "isrc": A,
+                "song_id": A,
                 "spotify_track_id": "a",
                 "added_at": T,
                 "deleted_at": None,
@@ -194,7 +194,7 @@ def test_mixed_hub_patches_preserve_identity_and_explicit_null():
         f"P:{A}": {
             "id": f"P:{A}",
             "playlist_id": "P",
-            "isrc": A,
+            "song_id": A,
             "spotify_track_id": "a",
             "added_at": T,
             "deleted_at": None,
@@ -228,14 +228,14 @@ def test_mixed_hub_patches_preserve_identity_and_explicit_null():
             {
                 "id": f"P:{B}",
                 "playlist_id": "P",
-                "isrc": B,
+                "song_id": B,
                 "spotify_track_id": "b",
                 "added_at": T,
                 "deleted_at": None,
             },
         ],
     )
-    assert store[f"P:{A}"]["isrc"] == A
+    assert store[f"P:{A}"]["song_id"] == A
     assert store[f"P:{A}"]["added_at"] == T
     assert store[f"P:{B}"]["deleted_at"] is None
     assert len(bodies) == 2
@@ -441,7 +441,7 @@ def test_capture_raw_archive_precedes_add_and_trim(settings, archive_store, mock
     hub.tables["playlist_songs"][f"P:{B}"] = {
         "id": f"P:{B}",
         "playlist_id": "P",
-        "isrc": B,
+        "song_id": B,
         "spotify_track_id": "b",
         "added_at": T,
         "deleted_at": None,
@@ -601,7 +601,7 @@ def test_conflicting_new_membership_unheart_preserves_original_membership(settin
     hub, sp = Store(member=False), Spotify(liked=False)
     assert not execute(settings, sp, hub).errors
     row = hub.tables["playlist_songs"][f"P:{A}"]
-    assert row.get("isrc") == A and row.get("playlist_id") == "P"
+    assert row.get("song_id") == A and row.get("playlist_id") == "P"
     assert row["added_at"] == T and row["spotify_track_id"] == "a" and row["deleted_at"] is None
     sp.liked = [raw()]
     assert not execute(settings, sp, hub).errors
@@ -718,7 +718,7 @@ def test_failed_observation_import_can_resume_without_enabling_writes(settings, 
     assert not execute(settings, sp, hub, writes=False).errors
     assert sp.calls == []
     assert hub.tables["songs"][A]["liked"] == 0
-    assert hub.tables["playlist_songs"][f"P:{A}"]["isrc"] == A
+    assert hub.tables["playlist_songs"][f"P:{A}"]["song_id"] == A
 
 
 @pytest.mark.parametrize(

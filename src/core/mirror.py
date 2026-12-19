@@ -46,7 +46,7 @@ PLAYLIST_COLS = [
     "cover_applied",
     "deleted_at",
 ]
-MEMBER_COLS = ["id", "playlist_id", "isrc", "spotify_track_id", "added_at", "deleted_at"]
+MEMBER_COLS = ["id", "playlist_id", "song_id", "spotify_track_id", "added_at", "deleted_at"]
 PROV_COLS = [
     "id",
     "from_kind",
@@ -228,7 +228,7 @@ def _from_rows(rows, provenance):
     memberships, deleted = {}, []
     for r in rows["playlist_songs"]:
         m = Membership(
-            r["playlist_id"], r["isrc"], r["spotify_track_id"], r["added_at"], r.get("deleted_at")
+            r["playlist_id"], r["song_id"], r["spotify_track_id"], r["added_at"], r.get("deleted_at")
         )
         (deleted.append(m) if m.deleted_at else memberships.__setitem__((m.playlist_id, m.isrc), m))
     captures = {
@@ -267,7 +267,7 @@ def capture_mirror(hub, playlists: list[dict], isrcs: set[str]) -> Mirror:
         chunk = ids[start : start + 200]
         for table, columns, key in (
             ("songs", SONG_COLS, "id"),
-            ("playlist_songs", MEMBER_COLS, "isrc"),
+            ("playlist_songs", MEMBER_COLS, "song_id"),
         ):
             rows[table].extend(
                 hub.query(table, columns, {"column": key, "op": "in", "value": chunk})

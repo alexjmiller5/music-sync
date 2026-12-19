@@ -111,7 +111,7 @@ def test_load_mirror_splits_deleted_memberships_and_parses_json():
                 {
                     "id": "P:USUM71703861",
                     "playlist_id": "P",
-                    "isrc": "USUM71703861",
+                    "song_id": "USUM71703861",
                     "spotify_track_id": "a",
                     "added_at": "t",
                     "deleted_at": None,
@@ -119,7 +119,7 @@ def test_load_mirror_splits_deleted_memberships_and_parses_json():
                 {
                     "id": "P:GBBTV1101287",
                     "playlist_id": "P",
-                    "isrc": "GBBTV1101287",
+                    "song_id": "GBBTV1101287",
                     "spotify_track_id": "c",
                     "added_at": "t",
                     "deleted_at": "t2",

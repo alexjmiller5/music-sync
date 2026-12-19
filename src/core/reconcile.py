@@ -225,7 +225,7 @@ def plan(
                     row={
                         "id": f"{pid}:{isrc}",
                         "playlist_id": pid,
-                        "isrc": isrc,
+                        "song_id": isrc,
                         "spotify_track_id": it.track_id,
                         "added_at": it.added_at,
                         "deleted_at": None,
@@ -375,8 +375,8 @@ def plan(
             s = view.songs.get(a.isrc) or Song(a.isrc, 0, None, now_s)
             view.songs[a.isrc] = dataclasses.replace(s, **a.row)
         elif a.kind == "upsert_membership":
-            row = {k: v for k, v in a.row.items() if k != "id"}
-            view.memberships[(a.playlist_id, a.isrc)] = Membership(**row)
+            row = {k: v for k, v in a.row.items() if k not in ("id", "song_id")}
+            view.memberships[(a.playlist_id, a.isrc)] = Membership(isrc=a.isrc, **row)
         elif a.kind == "delete_membership":
             view.memberships.pop((a.playlist_id, a.isrc), None)
         elif a.kind == "edge" and a.row["rel"] == "imported_from":
@@ -456,7 +456,7 @@ def plan(
                         row={
                             "id": f"{pid}:{isrc}",
                             "playlist_id": pid,
-                            "isrc": isrc,
+                            "song_id": isrc,
                             "spotify_track_id": uri_of[isrc].split(":")[-1],
                             "added_at": _earliest(known.added_at if known else None, now_s),
                             "deleted_at": None,
@@ -574,7 +574,7 @@ def plan(
                     row={
                         "id": f"{pid}:{isrc}",
                         "playlist_id": pid,
-                        "isrc": isrc,
+                        "song_id": isrc,
                         "spotify_track_id": uri.split(":")[-1],
                         "added_at": _earliest(known.added_at if known else None, now_s),
                         "deleted_at": None,
@@ -716,7 +716,7 @@ def plan(
                         row={
                             "id": f"{pid}:{isrc}",
                             "playlist_id": pid,
-                            "isrc": isrc,
+                            "song_id": isrc,
                             "spotify_track_id": it.track_id,
                             # A replacement alias keeps the recording's earliest add date.
                             "added_at": _earliest(m.added_at if m else None, it.added_at),
@@ -845,7 +845,7 @@ def observe(
                     row={
                         "id": f"{lp.id}:{isrc}",
                         "playlist_id": lp.id,
-                        "isrc": isrc,
+                        "song_id": isrc,
                         "spotify_track_id": it.track_id,
                         "added_at": it.added_at,
                         "deleted_at": None,
