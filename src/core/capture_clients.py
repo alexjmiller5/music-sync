@@ -424,7 +424,9 @@ def defer_spotify(
     until += timedelta(microseconds=(-until.microsecond) % 1000)
     retry_at = _iso(until)
     if save:
-        return archive.extend_spotify_gate(settings, retry_at, quota.gate_key(name))
+        return archive.extend_spotify_gate(
+            settings, retry_at, quota.gate_key(name, settings.spotify_app)
+        )
     held = spotify_retry_at(settings, now, () if name == "all" else (name,))
     if held and _parse(held) > _parse(retry_at):
         retry_at = held

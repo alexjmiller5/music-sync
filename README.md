@@ -553,6 +553,14 @@ recognitions create-only with explicitly estimated dates.
    above. Use `--no-browser` for a remote browser and forward its loopback
    port 43821 to the machine running this command (8080 is the local Connect API).
 
+   **Optional second app.** A second Spotify account has its own limits. That account
+   needs Premium, or Spotify answers every request with 403 (a change can take a few
+   hours to count). Create the same app there, add the library owner under User
+   Management, and authorize it as the library owner with the command above and that
+   app's ID and secret. Save the three values as `SPOTIFY_CLIENT_ID_2`,
+   `SPOTIFY_CLIENT_SECRET_2` and `SPOTIFY_REFRESH_TOKEN_2`. Spotify's Developer Terms
+   allow one client per application, so a second one is the account owner's risk.
+
    App credentials are never shared with Derivations or a terminal client.
    Spotify Development Mode apps still share their developer account quota
    ([Spotify quota policy](https://developer.spotify.com/blog/2026-07-23-web-api-quota-updates)).
