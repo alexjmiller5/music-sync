@@ -136,6 +136,7 @@ def _run(dry_run: bool, workspace: str = "default", scheduled: bool = False) -> 
 
 
 WORKER_TIMEOUT = 3600
+REGION = "us"  # beside Soma's database: from Asia each catalog call takes a second, not 0.15
 APPLY_BUDGET = 3000  # seconds of a call after which apply stops cleanly and stays pending
 EVIDENCE_BUDGET = 300  # seconds of history delivery after a sync
 DRAIN_TIMEOUT = 900
@@ -155,7 +156,7 @@ def _workspace_ids() -> list[str]:
     return workspaces.ids(Settings())
 
 
-@app.function(image=image, secrets=secrets, max_containers=1, timeout=WORKER_TIMEOUT)
+@app.function(image=image, secrets=secrets, max_containers=1, timeout=WORKER_TIMEOUT, region=REGION)
 @modal.concurrent(max_inputs=1)
 def worker(operation: str, body: dict | None = None):
     """One queue for the entire read/archive/plan/apply cycle across all callers."""
@@ -258,7 +259,7 @@ def capture_consumer():
     return _capture_api()
 
 
-@app.function(image=image, secrets=secrets, max_containers=1, timeout=DRAIN_TIMEOUT)
+@app.function(image=image, secrets=secrets, max_containers=1, timeout=DRAIN_TIMEOUT, region=REGION)
 @modal.concurrent(max_inputs=1)
 def capture_drain(poll_at: str | None = None):
     """The live lane, outside the serialized worker: deliver accepted captures, take new
