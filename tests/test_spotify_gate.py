@@ -6,7 +6,7 @@ from threading import Barrier, Event, Lock
 
 import pytest
 
-from core import archive, capture_clients
+from core import archive, capture_clients, quota
 from tests.gate_store import GateStore
 from tests.test_capture_clients import NOW, spotify_429
 
@@ -16,7 +16,7 @@ from tests.test_capture_clients import NOW, spotify_429
 def test_two_writers_cannot_shorten_the_spotify_not_before(
     settings, monkeypatch, existing, first_wait
 ):
-    gate = capture_clients.SPOTIFY_GATE_KEY
+    gate = quota.gate_key("search")
     store = GateStore()
     if existing:
         store.objects[gate] = gzip.compress(

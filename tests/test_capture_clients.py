@@ -53,13 +53,15 @@ def queued(objects):
     return [key for key in objects if key.startswith(capture_clients.QUEUE_PREFIX + "/")]
 
 
-def spotify_429(retry_after="120"):
+def spotify_429(retry_after="120", path="search"):
     import httpx
 
     response = httpx.Response(
         429,
         headers={"Retry-After": retry_after},
-        request=httpx.Request("GET", "https://api.spotify.com/v1/search"),
+        request=httpx.Request(
+            "GET" if path == "search" else "POST", f"https://api.spotify.com/v1/{path}"
+        ),
     )
     return httpx.HTTPStatusError("429", request=response.request, response=response)
 
@@ -258,7 +260,10 @@ def test_task_creation_failure_keeps_the_capture_and_retries_on_the_next_check(s
     assert capture_clients.status(settings, "client-id", CAPTURE_ID)["task_id"] == "task-1"
 
 
-def test_spotify_rate_limit_defers_the_whole_queue_until_retry_after(settings, objects):
+@pytest.mark.parametrize(
+    "path,whole_queue", [("playlists/IN/items", True), ("search", False), ("me/library", False)]
+)
+def test_only_a_limit_on_playlist_adds_holds_the_whole_queue(settings, objects, path, whole_queue):
     capture_clients.accept(settings, "client-id", PAYLOAD, NOW)
     capture_clients.accept(
         settings,
@@ -272,19 +277,20 @@ def test_spotify_rate_limit_defers_the_whole_queue_until_retry_after(settings, o
         attempts.append(payload["capture_id"])
 
         def select(p):
-            raise spotify_429("120")
+            raise spotify_429("120", path)
 
         return capture_clients.deliver(settings, client_id, payload, select, lambda *a: None)
 
     capture_clients.drain(settings, throttled, NOW)
-    assert len(attempts) == 1, "a throttled Spotify stops the drain"
+    first = 1 if whole_queue else 2
+    assert len(attempts) == first
     view = capture_clients.status(settings, "client-id", attempts[0])
     assert view["status"] == "queued" and view["retry_at"] == "2026-10-09T22:02:00.000Z"
     assert view["spotify_outcome"] == "not_added"
     capture_clients.drain(settings, throttled, NOW.replace(minute=1))
-    assert len(attempts) == 1, "nothing calls Spotify before its Retry-After"
+    assert len(attempts) == first, "nothing calls Spotify before its Retry-After"
     capture_clients.drain(settings, throttled, NOW.replace(minute=3))
-    assert len(attempts) == 2
+    assert len(attempts) == 2 * first
 
 
 def test_failures_back_off_and_an_add_already_made_is_reported_added(settings, objects):

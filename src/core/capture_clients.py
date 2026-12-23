@@ -13,7 +13,7 @@ from uuid import UUID, uuid4
 
 import httpx
 
-from core import archive, recognition
+from core import archive, quota, recognition
 from core.config import Settings
 
 CLIENTS_KEY = "music-sync/capture-clients.json.gz"
@@ -227,6 +227,9 @@ def deliver(
                 receipt_age_seconds=round(age, 3) if age is not None else None,
             )
 
+    # Lets capture tell an untouched delivery from one that may have added the song.
+    record_outcome.prior = outcome
+
     try:
         if "selected_track" not in state:
             selected = select(payload)
@@ -252,8 +255,8 @@ def deliver(
         intent = state.get("auto_like")
         if intent and intent["state"] in {"ready", "attempted"}:
             if eligible:
-                if spotify_retry_at(settings, datetime.now(timezone.utc)):
-                    raise RuntimeError("Spotify cooldown before Shazam auto-like")
+                # Refused here, before the attempt is recorded, so it is sent later.
+                quota.check(settings, "PUT", f"{quota.API}/v1/me/library")
                 attempted = intent["state"] == "attempted"
                 intent["state"] = "attempted"
                 _save(settings, key, state)
@@ -280,14 +283,24 @@ def deliver(
 
 
 def save_shazam_like(settings, uri, isrc, attempted):
-    """One save, then positive library readback using the owning Spotify client."""
+    """One save, then the library's own save time. An acknowledged save counts even while
+    library reads are limited; an uncertain one needs the positive readback."""
     from core.hub import Hub
-    from core.spotify_client import SpotifyClient
+    from core.spotify_client import connect
 
-    spotify = SpotifyClient(settings, max_429_retries=0)
+    spotify = connect(settings, max_429_retries=0)
     if not attempted:
         spotify.like([uri])
-    for item in spotify.get_recent_likes(settings.spotify_market)["items"]:
+    try:
+        recent = spotify.get_recent_likes(settings.spotify_market)["items"]
+    except httpx.HTTPStatusError as exc:
+        if attempted or exc.response.status_code != 429:
+            raise
+        Hub(settings.soma_hub_url, settings.soma_hub_token).push(
+            "songs", [{"id": isrc, "liked": 1, "liked_at": _iso(datetime.now(timezone.utc))}]
+        )
+        return True
+    for item in recent:
         track = item.get("track") or item.get("item") or {}
         if (
             track.get("uri") == uri
@@ -393,9 +406,8 @@ def _backoff(attempts: int) -> timedelta:
     return timedelta(seconds=min(3600, 60 * 2**attempts))
 
 
-def spotify_retry_at(settings: Settings, now: datetime) -> str | None:
-    gate = _load(settings, SPOTIFY_GATE_KEY)
-    return gate["retry_at"] if gate and _parse(gate["retry_at"]) > now else None
+def spotify_retry_at(settings: Settings, now: datetime, buckets=()) -> str | None:
+    return quota.retry_at(settings, now, buckets)
 
 
 def defer_spotify(
@@ -404,13 +416,16 @@ def defer_spotify(
     wait, spotify = _retry_after(exc)
     if not spotify:
         return None
+    if held := exc.response.headers.get("X-Held-Until"):
+        return held  # refused by our own gate: nothing new to retain
+    name = quota.blocked(exc.response)
     until = now + timedelta(seconds=wait)
     # Gate timestamps have millisecond precision; never round the provider's floor down.
     until += timedelta(microseconds=(-until.microsecond) % 1000)
     retry_at = _iso(until)
     if save:
-        return archive.extend_spotify_gate(settings, retry_at)
-    held = spotify_retry_at(settings, now)
+        return archive.extend_spotify_gate(settings, retry_at, quota.gate_key(name))
+    held = spotify_retry_at(settings, now, () if name == "all" else (name,))
     if held and _parse(held) > _parse(retry_at):
         retry_at = held
     return retry_at
@@ -427,13 +442,14 @@ def drain(
     """Deliver queued captures oldest first through `step(client_id, payload, received_at)`.
 
     `step` runs the synchronous delivery and raises Unauthorized or DeliveryFailure.
-    A Spotify rate limit stops the drain and gates every capture until its
-    Retry-After; any other failure backs the capture off and stops the drain.
+    A Spotify limit on playlist adds stops the drain until its Retry-After; a limit on
+    another endpoint group holds only the capture that needs it. Any other failure
+    backs the capture off and stops the drain.
     `tasks.open(client_id, state)` files one reconcile task for a no-match capture and
     `tasks.close(client_id, state)` completes it once a later check adds the song.
     """
     summary = {"processed": 0, "added": 0, "deferred_until": None}
-    retry_at = spotify_retry_at(settings, now)
+    retry_at = spotify_retry_at(settings, now, quota.ADDS)
     if retry_at:
         summary["deferred_until"] = retry_at
         return summary
@@ -548,7 +564,8 @@ def _drain_one(settings, step, client_id, capture_id, now, summary, tasks=None) 
         retry_at = defer_spotify(settings, cause, now)
         if retry_at:
             record(retry_at=retry_at, attempts=attempts + 1, reason=None)
-            return True
+            # A blocked search or like holds this capture, not the ones behind it.
+            return bool(spotify_retry_at(settings, now, quota.ADDS))
         delay = max(_backoff(attempts), timedelta(seconds=wait or 0))
         record(retry_at=_iso(now + delay), attempts=attempts + 1, reason=None)
         return True

@@ -9,7 +9,7 @@ import time
 import httpx
 from collections import defaultdict
 
-from core import table_pull
+from core import spotify_cache, table_pull
 from core.model import ISRC_RE, Live, LiveItem, LivePlaylist, Membership, Mirror, Playlist, Song
 
 SONG_COLS = [
@@ -256,9 +256,11 @@ def _from_rows(rows, provenance):
 
 
 def capture_playlists(hub) -> list[dict]:
-    """Only inbox/curated identities are needed for capture ordering."""
+    """The playlists a new song can be ordered by or sorted into."""
     return hub.query(
-        "playlists", PLAYLIST_COLS, {"column": "kind", "op": "in", "value": ["inbox", "curated"]}
+        "playlists",
+        PLAYLIST_COLS,
+        {"column": "kind", "op": "in", "value": ["inbox", "curated", "smart"]},
     )
 
 
@@ -339,21 +341,33 @@ def pull_live(
     preserve_unavailable: bool = True,
     previous_holds: list | None = None,
     previous_likes: list | None = None,
+    cache: dict | None = None,
+    audit_due=lambda ident: True,
 ) -> Live:
     """`smart_orders`: the order (URIs) Music Sync left each smart playlist in. A smart
     playlist whose Spotify snapshot equals the one the catalog recorded after Music
     Sync's own last write, and whose recorded order holds exactly its catalog membership,
     is not read again: its items come from the catalog membership in that order (listed
-    under raw["reused"] and raw["reused_order"]). Anything else re-reads it."""
+    under raw["reused"] and raw["reused_order"]). Anything else re-reads it.
+
+    `cache` (core/spotify_cache.py) also reuses every other playlist whose snapshot is
+    unchanged, brings liked songs up to date instead of reading them all, and leaves
+    archive playlists unread; it is updated in place. An `availability_audit` re-reads
+    what `audit_due` selects."""
+    held = None if cache is None else cache.setdefault("items", {})
+    fresh = {}
     raw = {"playlists": [], "items": {}, "liked": []}
     for p in spotify.get_playlists():
         raw["playlists"].append(p)
         if (p.get("owner") or {}).get("id") != me_id:
             continue
         known = mirror.playlists.get(p["id"])
+        if held is not None and known and known.kind == "archive":
+            continue
+        audited = availability_audit and audit_due(p["id"])
         order = (smart_orders or {}).get(p["id"])
         if (
-            not availability_audit
+            not audited
             and order is not None
             and known
             and known.kind == "smart"
@@ -363,6 +377,16 @@ def pull_live(
         ):
             raw.setdefault("reused", {})[p["id"]] = p["snapshot_id"]
             raw.setdefault("reused_order", {})[p["id"]] = order
+            continue
+        kept = (held or {}).get(p["id"])
+        if (
+            kept
+            and not audited
+            and p.get("snapshot_id")
+            and kept["snapshot_id"] == p["snapshot_id"]
+        ):
+            raw["items"][p["id"]] = kept["items"]
+            fresh[p["id"]] = kept
             continue
         # smart playlists get rewritten by rule materialization without moving their snapshot
         # (a heart/un-heart elsewhere never bumps them), so always re-fetch those; the
@@ -375,10 +399,28 @@ def pull_live(
             or known.snapshot_id != p.get("snapshot_id")
         ):
             raw["items"][p["id"]] = spotify.get_playlist_items(p["id"], market)
-    raw["liked"] = spotify.get_liked(market)
+            fresh[p["id"]] = {"snapshot_id": p.get("snapshot_id"), "items": raw["items"][p["id"]]}
+            if held is not None:  # a run stopped by a limit keeps what it has read
+                held[p["id"]] = fresh[p["id"]]
+    if cache is None:
+        raw["liked"] = spotify.get_liked(market)
+    else:
+        cache["items"] = fresh
+        raw["liked"] = cache["liked"] = spotify_cache.liked(
+            spotify, market, cache.get("liked"), audit_due if availability_audit else None
+        )
     live = live_from_raw(raw, me_id, mirror)
     if preserve_unavailable:
-        _check_missing(spotify, market, mirror, live, previous_holds or [], previous_likes or [])
+        _check_missing(
+            spotify,
+            market,
+            mirror,
+            live,
+            previous_holds or [],
+            previous_likes or [],
+            cache,
+            audit_due if availability_audit else None,
+        )
     if availability_audit:
         from core import metadata
 
@@ -392,7 +434,7 @@ def pull_live(
         candidates = []
         for isrc in sorted(unavailable):
             song = mirror.songs.get(isrc)
-            if song is None:
+            if song is None or not audit_due(isrc):
                 continue
             results = [
                 item_from_raw({"item": body, "added_at": ""})
@@ -408,15 +450,21 @@ def pull_live(
     return live_from_raw(raw, me_id, mirror)
 
 
-def _check_missing(spotify, market, mirror, live, previous_holds, previous_likes):
-    """A missing item is a user removal only when its identity is freshly playable."""
+def _check_missing(
+    spotify, market, mirror, live, previous_holds, previous_likes, cache=None, recheck=None
+):
+    """A missing item is a user removal only when its identity is freshly playable.
+    A cached unplayable answer stands until its slice of the daily audit."""
     checks = {}
+    known = {} if cache is None else cache.get("unplayable", {})
     held = []
     liked = []
 
     def playable(isrc, track_id):
         if not track_id:
             return False
+        if track_id not in checks and track_id in known and not (recheck and recheck(track_id)):
+            checks[track_id] = known[track_id]
         if track_id not in checks:
             try:
                 body = spotify.get_track(track_id, market)
@@ -436,10 +484,10 @@ def _check_missing(spotify, market, mirror, live, previous_holds, previous_likes
         it = item_from_raw(checks[track_id])
         return it.isrc == isrc and it.playable is True
 
+    kinds = {pid: p.kind for pid, p in mirror.playlists.items()}
     for (pid, isrc), member in mirror.memberships.items():
         playlist = live.playlists.get(pid)
-        known = mirror.playlists.get(pid)
-        if not playlist or playlist.items is None or (known and known.kind == "archive"):
+        if not playlist or playlist.items is None or kinds.get(pid) == "archive":
             continue
         if any(it.isrc == isrc for it in playlist.items):
             continue
@@ -457,6 +505,10 @@ def _check_missing(spotify, market, mirror, live, previous_holds, previous_likes
             )
             if isrc in previous_likes or not confirmed:
                 liked.append(isrc)
+    if cache is not None:
+        cache["unplayable"] = {
+            tid: row for tid, row in checks.items() if item_from_raw(row).playable is False
+        }
     if checks or held or liked:
         live.raw["availability_checks"] = list(checks.values())
         live.raw["availability_holds"] = held

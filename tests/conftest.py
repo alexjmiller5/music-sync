@@ -22,6 +22,19 @@ def settings():
 
 
 @pytest.fixture(autouse=True)
+def recovery_bucket(request, monkeypatch):
+    """An empty in-memory recovery bucket for every object a test does not fake itself."""
+    from core import archive
+    from tests.gate_store import GateStore
+
+    if request.module.__name__.endswith("test_archive"):
+        return None  # exercises the real client
+    store = GateStore()
+    monkeypatch.setattr(archive, "_shared", lambda settings: store)
+    return store
+
+
+@pytest.fixture(autouse=True)
 def no_external_sockets(monkeypatch):
     """Real services are never test dependencies; OAuth callback loopback is allowed."""
     import ipaddress

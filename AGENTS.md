@@ -12,10 +12,20 @@ Only `app.py` imports `modal` - it is the deployment shim (image, secrets,
 cron, endpoints). This keeps the logic portable: the same `core` package
 runs in tests, locally, or on any future platform.
 
-- The quarter-hour cron submits a durable worker call and returns its call ID.
-  Full sync runs at 01:40/07:40/13:40/19:40 UTC; other ticks are opt-in recent-like checks.
-  The serialized worker owns execution and its timeout; time waiting in its queue
-  does not consume a synchronous cron wait budget.
+- One cron ticks every minute. Each tick spawns `capture_drain`, the **live lane**:
+  deliver accepted captures, poll recent likes, sort whatever arrived. Every tenth
+  tick also submits the serialized `worker`, which starts a **sync** when the last
+  one started 55 minutes ago or more, or continues an unfinished one.
+- **Two lanes write the same playlists** (`core/lane.py`). The live lane announces an
+  edit, then checks for a pending sync that rewrites playlists; the sync retains its
+  pending intent, then checks for edits newer than its observation. One of them always
+  steps back: a held song waits, an overtaken sync plans again. Never add a Spotify
+  playlist write to either lane outside that order.
+- **Sorting** (`core/sorting.py`): capture leaves a marker per song under
+  `music-sync/sort-queue/`; the live lane looks up its genres and year, evaluates the
+  same rules and adds it on top of every match. A rule that needs a genre or year waits
+  for the lookup, with backoff. An add with an unknown outcome is never repeated. Exact
+  positions, removals and anything left over belong to the sync.
 - Spotify uses its own Music Sync developer app and OAuth refresh grant. Never
   reuse a terminal client or another service's client credentials. Development
   Mode quota is shared across the owning developer account, even with separate apps.
@@ -58,16 +68,17 @@ runs in tests, locally, or on any future platform.
   and answers 202 without Spotify or hub I/O; `GET /<capture_id>` reports its
   status. `capture_drain` (its own function, one container, one input; started
   after each accepted capture, by status reads that find one due and by the
-  quarter-hour cron) delivers markers oldest first through the old synchronous
+  every-minute cron) delivers markers oldest first through the synchronous
   `deliver` step, outside the worker. When the hub advertises bounded row queries,
   capture reads inbox/curated playlist definitions and only the songs, memberships
   (including deleted curation) and observation evidence for the selected recording
   and live inbox. Evidence uses indexed equality slices in four-item read batches;
   the generic row-query API excludes provenance. Capture never opens the broad mirror
   cache on this path. Older hubs retain incremental mirror reads without writing
-  the worker's shared cache. The drain waits while pending intent (reconcile, replay or package checkpoint)
-  exists without any Spotify call, gates the whole queue on Spotify's
-  429 Retry-After (`music-sync/capture-spotify-gate.json.gz`), rechecks a
+  the worker's shared cache. The drain waits, without any Spotify call, while a sync is rewriting playlists or a
+  replay or package checkpoint exists (`lane.held`). A limit on playlist adds stops the
+  queue; a limit on another endpoint group holds only the capture that needs it. While
+  playlist reads are limited the catalog stands in for the inbox. It rechecks a
   `no_match` daily for at most seven completed checks, then retains reason
   `unavailable` with no retry, cancels its still-open task and removes the queue marker
   after task retirement succeeds. Repeated capture POSTs cannot requeue it. Rate limits
@@ -82,20 +93,23 @@ runs in tests, locally, or on any future platform.
   (status and `ai_completed` only: Reflex stamps the close date; an owner-closed one is
   left alone). The marker stays until that close succeeds. A capture can land while a reconcile is still reading; the
   next reconcile observes that membership.
-- Deployed reconciliation shares capture's provider cooldown. A pre-apply Spotify 429
-  returns and flags an absolute `retry_at`, retaining it in the same gate.
-  Later reconciles (including dry previews) return that not-before time without
-  Spotify calls or duplicate flags; a shorter cooldown never replaces a later
-  one. The worker and drain extend that one gate with R2 ETag conditional writes
-  (create-only when absent); definite write conflicts re-read before retrying,
-  while unknown failures stop delivery. Dry previews report a newly observed
-  cooldown without persisting it.
+- **Spotify limits** (`core/quota.py`): a quota 429 (`QUOTA_EXCEEDED`, or a wait over
+  30 s) closes only its endpoint group's gate, `music-sync/spotify-gates/<group>.json.gz`;
+  any other 429 closes the shared gate, `music-sync/capture-spotify-gate.json.gz`. Every
+  client comes from `spotify_client.connect`, which refuses a request behind a closed
+  gate and counts the rest under `music-sync/spotify-usage/<day>/<live|sync>.json.gz`.
+  Sync reads stop at `sync_daily_requests` per UTC day. A shorter cooldown never
+  replaces a later one: gates are extended with R2 ETag conditional writes; definite
+  conflicts re-read before retrying. A sync that meets a closed gate returns its
+  absolute `retry_at` without Spotify calls or duplicate flags. Dry previews report a
+  newly observed cooldown without persisting it.
 - `writes=False` selects observation-only planning before enforcement. Import
   actual liked values and full memberships; never persist hypothetical New songs arrangement,
   auto-like, rule or expiry changes during review. Pending curation intents
   survive observation imports in the owning app recovery store.
 - Every Spotify mutation flow archives its pre-write pull, including capture
-  and resumed reconciliation. Raw pulls belong to Soma and are uploaded
+  and observed library changes (a pull identical to the last archived one is not
+  archived again). Raw pulls belong to Soma and are uploaded
   through `/v1/files/` under `raw/spotify-pull/` and `raw/spotify-capture/`
   (playlist covers under `raw/spotify-covers/`) using the scoped hub token. This is an
   approved shared-service contract; no Soma R2 credentials reach this app.
@@ -126,7 +140,7 @@ runs in tests, locally, or on any future platform.
   Archive credentials require object read and write. A failure stops remaining
   operations and preserves the pending batches; resume before taking a new
   baseline. Do not remove retry evidence manually. Capture cannot overtake a
-  pending reconcile. An observation import may resume without enabling writes.
+  pending playlist rewrite. An observation import may resume without enabling writes.
   A resume whose remaining operations are hub-only sends nothing to Spotify
   and runs during a Spotify cooldown.
   The worker's create-only insert batches wait out transient hub failures (D1 overload).
@@ -193,9 +207,10 @@ runs in tests, locally, or on any future platform.
   collection for review. `scripts/followed_artists.py --output <private-path>`
   exports the complete followed-artist observation with the existing grant;
   no artist import, follow/unfollow, credential change or inferred follow date.
-- Changed raw playlist contents produce occurrence-specific `insert_edge`
-  provenance through create-only rows/insert, in bounded 100-row batches. Require
-  every ID in the receipt; retain pending intent on partial/invalid receipts.
+- Changed raw playlist contents produce occurrence-specific provenance rows. They wait
+  in `music-sync/evidence-outbox/` (`core/outbox.py`) and go to the hub after a sync in
+  create-only 100-row batches, so a slow catalog never holds up music. A batch leaves
+  the outbox only when every ID is in the receipt.
   Evidence detail stores the original JSON Pointer, not copied event JSON or
   inferred dates. Raw archive references remain the source of original history.
   Capture raw archives retain accepted request fields and server receipt time;
@@ -221,7 +236,7 @@ runs in tests, locally, or on any future platform.
   full `resolved_track` with its pre-write inbox items.
 - **soma is written ONLY by this app.** Agents and the user write
   Spotify directly (the `spotify_player` CLI via the `spotify` skill, or the
-  Spotify app itself) - never soma. The reconcile (every 6 hours, 01:40/07:40/13:40/19:40 UTC) is what mirrors
+  Spotify app itself) - never soma. The hourly sync is what mirrors
   those Spotify changes into the catalog. Playlist kind/rule/pinned/expiry
   and cover changes go through `just rules` (`core/smart.py`, `core/covers.py`
   in the worker); there is no agent write exception for those columns.
@@ -349,16 +364,15 @@ runs in tests, locally, or on any future platform.
   cache is checkpointed after each step and rebuilt weekly. Dry runs never write
   it. Worker calls get 3,600 s; apply stops cleanly 3,000 s into a call and stays
   pending. Worker hub clients retry transient page-read failures twice.
-- Spotify reads are budgeted (Development Mode quota): the scheduled reconcile
-  reads every owned playlist except a smart playlist whose Spotify snapshot equals
-  the one recorded after Music Sync's own last write and whose recorded order
-  (`smart_orders`) holds exactly its catalog membership; its items come from the
-  catalog membership in that order (marked unobserved, listed under `raw["reused"]`
-  and `raw["reused_order"]`, history fingerprint carried over). Without a matching
-  recorded order it is read. Writes record the returned snapshot on the playlists
-  row (unknown after a description change, which forces one re-read). An add batch
-  re-reads its playlist only when resuming an attempted batch. Package apply and
-  recovery keep complete reads.
+- **A sync reads only what changed** (`core/spotify_cache.py`, state under
+  `music-sync/spotify-cache/`): a playlist's items are reused while its `snapshot_id` is
+  unchanged; liked songs are brought up to date from the newest page, the total and a tail
+  check, with a complete read whenever they do not line up; one fourteenth of everything is
+  read again each UTC day, because playability changes without moving either. Archive
+  playlists are never read. Finished live-lane edits are replayed onto the cache first.
+  Dry runs, observation imports, package apply and recovery keep complete reads. Writes
+  record the returned snapshot on the playlists row. An add batch re-reads its playlist
+  only when resuming an attempted batch.
 - Observation imports (`writes=False`) run in the worker (`observe`), return
   their flags instead of filing them and are allowed while reconciliation is
   disabled. Membership rows keep the earliest `added_at` when a replacement
@@ -444,6 +458,11 @@ src/core/
   flags.py                   deliver retained flag batches to Soma
   soma_flags.py              Soma flag batches and quiet review rows
   capture.py                  /capture: resolve a Shazam result, add to inbox, record the edge
+  lane.py                     how the live lane and the sync step back for each other
+  sorting.py                  one new song into every smart playlist it matches
+  quota.py                    Spotify limits per endpoint group, daily request counts
+  spotify_cache.py            what Spotify last returned; reads only what changed
+  outbox.py                   provenance rows waiting for the hub
   curation.py                 liked/curated transitions, auto-like intent, unlike exceptions
   history.py                  occurrence evidence for changed playlist contents
   recognition.py              recognition events and the songs Shazam summary
@@ -516,18 +535,18 @@ R2 provisioning retains its `--field` interface and manifest order.
 ## Recent likes
 
 - Shazam auto-like is disabled unless the workspace has
-  `shazam_auto_like_since` set to a timezone-aware activation time. A
-  queued Shazam received at or after activation can like a previously unseen,
-  playable recording only after its new inbox add is acknowledged. Existing
-  recordings, pre-activation queue entries and observed-only adds keep their
-  likes. The capture receipt retains the attempt before sending. Recovery
-  only checks positive saved-track evidence and does not retry an uncertain
-  save. The actual Spotify saved timestamp is mirrored after positive readback.
+  `shazam_auto_like_since` set to a timezone-aware activation time. A queued Shazam
+  received at or after it likes the recording when it is playable, not already liked and
+  was never unliked before (the `unliked` list in the curation state; without that state
+  only a recording new to the catalog is liked). The capture receipt retains the attempt
+  before sending. Recovery only checks positive saved-track evidence and does not retry
+  an uncertain save. The Spotify saved timestamp is mirrored after readback; an
+  acknowledged save counts with the current time while library reads are limited.
   Setting the workspace value to an empty string disables new saves.
 
 - `quick_likes_enabled` is an opt-in workspace field, false by default. The existing
-  reconciliation activation switch must also permit mutations. The same serialized
-  worker handles quick and full sync. Quick ticks older than 15 minutes skip.
+  reconciliation activation switch must also permit mutations. The live lane polls every
+  minute (1,440 requests a day in the likes group); ticks older than 2 minutes skip.
 - `core/quick_likes.py` reads at most the first 50 saved tracks, validates complete
   page shape, unique recording identities and descending aware timestamps, and
   compares track ID plus saved time. First use creates a baseline without replay.
@@ -538,8 +557,8 @@ R2 provisioning retains its `--field` interface and manifest order.
   Like observations never create Shazam events or update Shazam projection columns.
 - State lives under `music-sync/quick-likes/`; changed partial raw pages are marked
   `coverage=partial` below the approved `raw/spotify-pull/quick-likes/` file prefix.
-  Pending `intent=quick_likes` freezes events and outcomes in the existing recovery
-  key. Full sync and consumer capture wait for that intent. Baseline advances after
+  A pending object of its own (`quick_likes.pending_key`) freezes events and outcomes;
+  syncs and captures do not wait for it. Baseline advances after
   all event maintenance finishes; a partial songs write is not delivery completion.
 - Unknown or acknowledged attempts require positive live inbox evidence before
   recovery. Missing evidence retains `review_required` and stops automatic retries;
@@ -548,7 +567,7 @@ R2 provisioning retains its `--field` interface and manifest order.
 - `just workspace check-likes <id>` performs one read-only page validation even
   while disabled; it never seeds a baseline or mutates catalog/playlists. A shared
   cooldown or any pending recovery holds this check. Polling stops on 429 without
-  immediate retry and atomically extends the existing shared gate.
+  immediate retry and closes the likes group's gate.
 
 ## Spotify availability preservation
 

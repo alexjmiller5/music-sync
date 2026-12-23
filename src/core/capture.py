@@ -6,10 +6,12 @@ import re
 from uuid import uuid4
 from datetime import datetime, timezone
 
-from core import archive, metadata, new_songs, recognition
+import httpx
+
+from core import archive, curation, lane, metadata, new_songs, recognition, sorting
 from core import mirror as mirror_mod
 from core.config import Settings
-from core.model import Live
+from core.model import Live, LiveItem
 
 _PUNCT = re.compile(r"[^\w\s]")
 
@@ -62,9 +64,9 @@ def resolve_track(payload: dict, spotify, settings: Settings, hub=None) -> dict 
     if not title or not artist:
         return None
     if spotify is None:
-        from core.spotify_client import SpotifyClient
+        from core.spotify_client import connect
 
-        spotify = SpotifyClient(settings)
+        spotify = connect(settings)
     if row := picked_song(payload, settings, hub):
         ids = row.get("spotify_ids")
         ids = json.loads(ids) if isinstance(ids, str) else ids or []
@@ -114,10 +116,11 @@ def capture(
         return {"ok": False, "message": "title and artist required", "isrc": None}
     recognition.validate_time(payload.get("recognized_at"))
     recognition.validate_time(liked_at)
-    pending = archive.get(settings, archive.pending_key(settings))
-    retained = json.loads(gzip.decompress(pending)) if pending else None
     own_like = None
-    if liked_at and retained and retained.get("intent") == "quick_likes" and resolved_track:
+    if liked_at and resolved_track:
+        from core import quick_likes
+
+        retained = quick_likes.pending(settings) or {}
         own_like = next(
             (
                 e
@@ -128,16 +131,16 @@ def capture(
             ),
             None,
         )
-    if retained and not own_like:
+    if lane.held(settings):
         return {
             "ok": False,
             "message": "Pending recovery; retry after the original operation completes",
             "isrc": None,
         }
     from core.hub import Hub, with_read_retries
-    from core.spotify_client import SpotifyClient
+    from core.spotify_client import connect
 
-    spotify = spotify or SpotifyClient(settings)
+    spotify = spotify or connect(settings)
     hub = hub or with_read_retries(Hub(settings.soma_hub_url, settings.soma_hub_token))
     song_columns = metadata.require_observed_contract(hub)
     tr = (
@@ -169,17 +172,38 @@ def capture(
     inbox = next((p for p in m.playlists.values() if p.kind == "inbox"), None)
     if not inbox:
         return {"ok": False, "message": "no inbox playlist in soma", "isrc": isrc}
-    raw_items = spotify.get_playlist_items(inbox.id, settings.spotify_market)
-    observed_items = [mirror_mod.item_from_raw(r) for r in raw_items]
+    prior = getattr(record_outcome, "prior", "unknown")
+    try:
+        raw_items = spotify.get_playlist_items(inbox.id, settings.spotify_market)
+        observed_items = [mirror_mod.item_from_raw(r) for r in raw_items]
+    except httpx.HTTPStatusError as exc:
+        # Playlist reads and adds have separate limits. While reads are blocked the catalog
+        # stands in for the playlist, unless an earlier add may already have landed.
+        if exc.response.status_code != 429 or not scoped or prior == "unknown":
+            raise
+        raw_items, observed_items = None, _catalog_inbox(hub, inbox.id)
     if scoped:
         m = mirror_mod.capture_mirror(
             hub, playlists, {isrc, *(it.isrc for it in observed_items if it.isrc)}
         )
+    known = m.songs.get(isrc)
+    like_uri = {}
+    if (
+        resolved.playable is True
+        and client_id
+        and not liked_at
+        and settings.shazam_auto_like_since
+        and not (known and known.liked)
+        and not curation.unliked_before(settings, isrc, known is not None)
+    ):
+        like_uri = {"new_like_uri": tr["uri"]}
     mirror_mod.validate_recording_aliases([resolved, *observed_items])
     matches = [it for it in observed_items if it.isrc == isrc]
     existing = matches[0] if matches else None
+    if existing is None and raw_items is None and prior == "added":
+        existing = resolved  # acknowledged earlier; the catalog write did not finish
     if existing is not None and record_outcome:
-        record_outcome("added")
+        record_outcome("added", **like_uri)
     source_ref = f"raw/spotify-capture/{now.strftime('%Y-%m-%dT%H%M%S')}-{uuid4().hex}.json.gz"
     archive.put(
         settings,
@@ -222,7 +246,7 @@ def capture(
     )
     observations = metadata.observation_actions(
         m,
-        Live({}, {}, {}, [resolved, *observed_items]),
+        Live({}, {}, {}, [resolved, *(it for it in observed_items if it.observed)]),
         now,
         source_ref=source_ref,
         market=settings.spotify_market,
@@ -246,7 +270,6 @@ def capture(
         song = m.songs.get(it.isrc)
         return (song and new_songs.came_at(song, curated_at.get(it.isrc))) or it.added_at or now_s
 
-    known = m.songs.get(isrc)
     if liked_at:
         liked_at = (
             new_songs.at(liked_at)
@@ -263,6 +286,7 @@ def capture(
             return {"ok": True, "isrc": isrc, "skipped": "already_observed"}
         if curated_at.get(isrc) and new_songs.at(curated_at[isrc]) <= new_songs.at(liked_at):
             hub.push("songs", [{"id": isrc, "liked": 1, "liked_at": liked_at}])
+            sorting.enqueue(settings, isrc, tr)
             return {"ok": True, "isrc": isrc, "skipped": "curated_like"}
     heard = max(
         (
@@ -276,6 +300,8 @@ def capture(
         key=new_songs.at,
     )
     if existing is None:
+        if lane.announce(settings, inbox.id) is None:
+            return {"ok": False, "message": "Pending recovery; a sync just started", "isrc": None}
         if record_outcome:
             record_outcome("unknown")  # durable before the request can reach Spotify
         position = sum(
@@ -283,17 +309,7 @@ def capture(
         )
         spotify.add_items(inbox.id, [tr["uri"]], position=position)
     if record_outcome:
-        if (
-            existing is None
-            and known is None
-            and resolved.playable is True
-            and client_id
-            and not liked_at
-            and settings.shazam_auto_like_since
-        ):
-            record_outcome("added", new_like_uri=tr["uri"])
-        else:
-            record_outcome("added")  # acknowledgement or observed inbox membership
+        record_outcome("added", **like_uri)  # acknowledgement or observed inbox membership
     created = isrc not in m.songs
     song_rows = []
     for a in observations:
@@ -369,10 +385,22 @@ def capture(
             *(a.row for a in observations if a.kind == "edge"),
         ],
     )
-    items = [
-        mirror_mod.item_from_raw(i)
-        for i in spotify.get_playlist_items(inbox.id, settings.spotify_market)
-    ]
+    sorting.enqueue(settings, isrc, tr)
+    if use_cache:
+        mirror_mod.save_cache(settings, cache)
+    message = "is already in" if existing else "added to"
+    done = {"ok": True, "message": f"{title} by {artist} {message} new songs", "isrc": isrc}
+    if raw_items is None:
+        return done  # the next sync trims
+    try:
+        items = [
+            mirror_mod.item_from_raw(i)
+            for i in spotify.get_playlist_items(inbox.id, settings.spotify_market)
+        ]
+    except httpx.HTTPStatusError as exc:
+        if exc.response.status_code != 429:
+            raise
+        return done
     mirror_mod.validate_recording_aliases(items)
     newest = sorted(
         (i for i in items if i.isrc),
@@ -390,7 +418,26 @@ def capture(
         hub.push(
             "playlist_songs", [{"id": f"{inbox.id}:{i.isrc}", "deleted_at": now_s} for i in extra]
         )
-    if use_cache:
-        mirror_mod.save_cache(settings, cache)
-    message = "is already in" if existing else "added to"
-    return {"ok": True, "message": f"{title} by {artist} {message} new songs", "isrc": isrc}
+    return done
+
+
+def _catalog_inbox(hub, pid: str) -> list[LiveItem]:
+    return [
+        LiveItem(
+            row["song_id"],
+            row["spotify_track_id"],
+            f"spotify:track:{row['spotify_track_id']}",
+            row["added_at"],
+            None,
+            False,
+            None,
+            [],
+            observed=False,
+        )
+        for row in hub.query(
+            "playlist_songs",
+            mirror_mod.MEMBER_COLS,
+            {"column": "playlist_id", "op": "in", "value": [pid]},
+        )
+        if not row.get("deleted_at")
+    ]

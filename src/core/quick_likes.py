@@ -4,13 +4,16 @@ import gzip
 import hashlib
 import re
 import json
-from datetime import datetime, timezone, timedelta
+from datetime import datetime, timezone
 
-from core import archive, capture_clients
+from core import archive, capture_clients, lane
 from core.model import ISRC_RE
 import httpx
 from uuid import uuid4
-from core.spotify_client import SpotifyClient
+from core.spotify_client import connect
+
+
+STALE_SECONDS = 120  # a tick that waited behind a long delivery; the next one polls
 
 
 def key(settings):
@@ -19,6 +22,14 @@ def key(settings):
         + hashlib.sha256(settings.workspace.encode()).hexdigest()
         + ".json.gz"
     )
+
+
+def pending_key(settings):
+    return key(settings).replace("/quick-likes/", "/quick-likes/pending/")
+
+
+def pending(settings):
+    return _load(settings, pending_key(settings))
 
 
 def _load(settings, name):
@@ -98,20 +109,21 @@ def _deliver(settings, spotify, hub, pending, now):
             isrc = (tr.get("external_ids") or {}).get("isrc")
             if not isrc or not any(row.isrc == isrc for row in items):
                 pending["review_required"] = True
-                _save(settings, archive.pending_key(settings), pending)
+                _save(settings, pending_key(settings), pending)
                 raise ValueError(
                     "uncertain or added like lacks positive inbox evidence; review required"
                 )
 
-        def record(value):
+        def record(value, *, new_like_uri=None):
             if event.get("outcome") == "added":
                 return
             event["outcome"] = value
-            _save(settings, archive.pending_key(settings), pending)
+            _save(settings, pending_key(settings), pending)
 
         identity = hashlib.sha256(
             json.dumps([tr["id"], _at(saved["added_at"])]).encode()
         ).hexdigest()
+        record.prior = event.get("outcome") or "not_added"
         payload = {
             "capture_id": identity,
             "title": tr.get("name") or "",
@@ -130,13 +142,15 @@ def _deliver(settings, spotify, hub, pending, now):
             like_source_ref=pending["source_ref"],
             like_locator=event.get("locator"),
         )
+        if str(result.get("message", "")).startswith("Pending recovery"):
+            return {"skipped": "pending_recovery", "completed": completed}
         if not result.get("ok"):
             raise ValueError("quick-like delivery requires review")
         event["done"] = True
-        _save(settings, archive.pending_key(settings), pending)
+        _save(settings, pending_key(settings), pending)
         completed += 1
     _save(settings, key(settings), pending["head"])
-    _save(settings, archive.pending_key(settings), None)
+    _save(settings, pending_key(settings), None)
     return {"completed": completed, "pending": False}
 
 
@@ -151,21 +165,24 @@ def run(
     scheduled_at=None,
 ):
     now = now or datetime.now(timezone.utc)
-    if scheduled_at and (now - datetime.fromisoformat(_at(scheduled_at))).total_seconds() >= 900:
+    if (
+        scheduled_at
+        and (now - datetime.fromisoformat(_at(scheduled_at))).total_seconds() >= STALE_SECONDS
+    ):
         return {"skipped": "stale_tick"}
-    pending = _load(settings, archive.pending_key(settings))
+    pending = _load(settings, pending_key(settings))
     if retry_review and not pending:
         return {"skipped": "no_pending_recovery"}
-    if pending and (pending.get("intent") != "quick_likes" or dry_run):
+    if lane.held(settings) or (pending and dry_run):
         return {"skipped": "pending_recovery"}
     if not dry_run and not settings.quick_likes_enabled:
         return {"skipped": "disabled"}
     if pending and pending.get("review_required") and not retry_review:
         return {"skipped": "review_required"}
-    gate = capture_clients.spotify_retry_at(settings, now)
+    gate = capture_clients.spotify_retry_at(settings, now, ("likes-read",))
     if gate:
         return {"skipped": "cooldown", "retry_at": gate}
-    spotify = spotify or SpotifyClient(settings, max_429_retries=0)
+    spotify = spotify or connect(settings, max_429_retries=0)
     try:
         if pending:
             return _deliver(settings, spotify, hub, pending, now)
@@ -194,7 +211,6 @@ def run(
             settings, source, {"coverage": "partial", "observed_at": now.isoformat(), "page": page}
         )
         pending = {
-            "intent": "quick_likes",
             "head": head,
             "source_ref": source,
             "events": [
@@ -207,7 +223,7 @@ def run(
                 for item in reversed(changes)
             ],
         }
-        _save(settings, archive.pending_key(settings), pending)
+        _save(settings, pending_key(settings), pending)
         return _deliver(settings, spotify, hub, pending, now)
     except httpx.HTTPStatusError as exc:
         retry = capture_clients.defer_spotify(settings, exc, now, save=not dry_run)
@@ -229,9 +245,3 @@ def anchor(settings, saved):
         },
     )
     _save(settings, key(settings), head)
-
-
-def cron_operation(now):
-    utc = now.astimezone(timezone.utc)
-    tick = utc - timedelta(minutes=(utc.minute - 10) % 15)
-    return "reconcile" if tick.minute == 40 and tick.hour in {1, 7, 13, 19} else "quick_likes"

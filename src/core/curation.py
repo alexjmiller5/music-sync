@@ -5,7 +5,11 @@ before/after evidence. A proposed like is never evidence that it happened.
 """
 
 import copy
+import gzip
 import hashlib
+import json
+
+from core import archive
 
 
 def state_key(workspace):
@@ -40,6 +44,8 @@ def advance(previous, liked, members, source_ref, *, own_likes=frozenset()):
                 "prior_like_origin": "music-sync" if isrc in baseline["own_likes"] else "observed",
             },
         )
+    # Songs unliked at any time: a later Shazam never likes them again.
+    ever_unliked = (set((previous or {}).get("unliked", [])) | unliked) - liked
     # The initial observation is a baseline, not an approved migration. Unknown
     # playlist classification must be excluded by the caller, never guessed here.
     pending = set(previous.get("pending_likes", [])) if previous else set()
@@ -52,6 +58,7 @@ def advance(previous, liked, members, source_ref, *, own_likes=frozenset()):
     return to_like, {
         "version": 1,
         "pending_likes": sorted(to_like),
+        "unliked": sorted(ever_unliked),
         "baseline": {
             "source_ref": source_ref,
             "liked": sorted(liked),
@@ -60,6 +67,16 @@ def advance(previous, liked, members, source_ref, *, own_likes=frozenset()):
         },
         "exceptions": exceptions,
     }
+
+
+def unliked_before(settings, isrc: str, known: bool) -> bool:
+    """Whether you unliked this song at some point. A cataloged song without retained
+    state counts as unliked: nothing proves it was not."""
+    raw = archive.get(settings, state_key(settings.workspace))
+    state = json.loads(gzip.decompress(raw)) if raw else None
+    if not state:
+        return known
+    return isrc in state.get("unliked", []) or isrc in state["exceptions"]
 
 
 def bootstrap_candidates(liked, members, exceptions):

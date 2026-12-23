@@ -72,12 +72,14 @@ def _batches(actions: list[Action], writes: bool) -> list[dict]:
     arranged = {
         a.playlist_id for a in actions if a.kind == "arrange_items" and a.current is not None
     }
+    # Likes come after the playlist work: a like Spotify refuses must not keep a
+    # half-applied rewrite, which holds new songs back (core/lane.py).
     for kind in (
-        "like",
         "add_item",
         "remove_item",
         "readd_item",
         "arrange_items",
+        "like",
         "set_description",
         "set_cover",
         "delete_playlist",

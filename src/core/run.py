@@ -1,6 +1,7 @@
 """One reconcile run, end to end. Plain Python; app.py calls this."""
 
 import gzip
+import hashlib
 import json
 from dataclasses import asdict
 from datetime import datetime, timezone
@@ -8,14 +9,33 @@ from datetime import datetime, timezone
 import httpx
 import structlog
 
-from core import actions, archive, curation, flags, history, mirror, metadata, playback
+from core import actions, archive, curation, flags, history, lane, mirror, metadata
+from core import outbox, playback, spotify_cache
 from core import reconcile as reconcile_mod
 from core.config import PlaybackPreference, Settings
 from core.hub import Hub, with_read_retries
 from core.model import Action, Mirror
-from core.spotify_client import SpotifyAuthError, SpotifyClient
+from core.spotify_client import SpotifyAuthError, connect
 
 log = structlog.get_logger()
+OVERTAKEN = "a new song arrived while this sync was planning; plan again"
+UPKEEP = {"id", "name", "description", "snapshot_id", "last_reconciled", "track_count"}
+
+
+class Overtaken(BaseException):
+    """Leaves apply before its first mutation; apply reports ordinary exceptions as failures."""
+
+
+def _unchanged(action: Action, m: Mirror) -> bool:
+    """An hourly upkeep row that would only move last_reconciled."""
+    known = m.playlists.get(action.playlist_id)
+    row = action.row or {}
+    return (
+        action.kind == "upsert_playlist"
+        and known is not None
+        and row.keys() <= UPKEEP
+        and all(row.get(k) == getattr(known, k) for k in ("name", "description", "snapshot_id"))
+    )
 
 
 def hub_only(pending: dict | None) -> bool:
@@ -53,10 +73,6 @@ def reconcile_run(
     today = now.date().isoformat()
     saved = archive.get(settings, archive.pending_key(settings))
     pending = json.loads(gzip.decompress(saved)) if saved else None
-    if pending and pending.get("intent") == "quick_likes":
-        return actions.RunLog(
-            dry_run=dry_run, skipped=["Pending quick-like recovery must finish first"]
-        )
     if pending and pending.get("intent") == "metadata_replay":
         return actions.RunLog(
             dry_run=dry_run,
@@ -87,7 +103,7 @@ def reconcile_run(
             errors=["Pending reconcile recovery must finish before observation import"]
         )
     http = http or httpx.Client(timeout=60)
-    spotify = spotify or SpotifyClient(settings)
+    spotify = spotify or connect(settings, role="sync")
     hub = hub or with_read_retries(Hub(settings.soma_hub_url, settings.soma_hub_token))
     if not dry_run:
         metadata.require_observed_contract(hub)
@@ -102,8 +118,9 @@ def reconcile_run(
             flags.file(settings, http, [], out.errors, today, False)
         return out
     if pending:
-        # Only a resumed run that can still mutate Spotify needs a fresh pre-write pull.
-        if pending["writes"] and not hub_only(pending):
+        # Only a playback preference is checked against live items again; everything else
+        # was planned from the pull this intent already archived.
+        if pending["writes"] and any(a["reason"] == playback.REASON for a in pending["planned"]):
             live = mirror.pull_live(
                 spotify, settings.spotify_market, me, Mirror({}, {}, {}, [], set()), full=True
             )
@@ -113,7 +130,9 @@ def reconcile_run(
         plan = [Action(**a) for a in pending["planned"]]
         playback_baselines = pending.get("playback_baselines", {})
         next_curation = pending.get("curation_state")
+        edits = pending.get("live_edits", [])
     else:
+        edits = lane.keys(settings) if not dry_run and writes else []
         cache = mirror.load_cache(settings)
         m = mirror.load_mirror(
             hub,
@@ -122,6 +141,13 @@ def reconcile_run(
         )
         retained = archive.get(settings, curation.state_key(settings.workspace))
         previous = json.loads(gzip.decompress(retained)) if retained else None
+        orders = dict((previous or {}).get("smart_orders", {}))
+        # Dry runs and imports read everything: they check what the short reads concluded.
+        observed = spotify_cache.load(settings) if not dry_run and writes else None
+        if observed is not None:
+            lane.replay(
+                lane.load(settings, edits), orders, observed.setdefault("items", {}), m.playlists
+            )
         if observation_key:
             retained = archive.get(settings, observation_key)
             if retained is None:
@@ -132,24 +158,42 @@ def reconcile_run(
             live = mirror.live_from_raw(raw, me, m)
         else:
             preference_playlists = {pair.playlist_id for pair in settings.playback_preferences}
-            live = mirror.pull_live(
-                spotify,
-                settings.spotify_market,
-                me,
-                m,
-                full=True,
-                smart_orders={
-                    pid: order
-                    for pid, order in (previous or {}).get("smart_orders", {}).items()
-                    if pid not in preference_playlists
-                },
-                availability_audit=(previous or {}).get("availability_checked_on") != today,
-                previous_holds=(previous or {}).get("availability_holds", []),
-                previous_likes=(previous or {}).get("availability_likes", []),
-            )
+            audit = (previous or {}).get("availability_checked_on") != today
+            try:
+                live = mirror.pull_live(
+                    spotify,
+                    settings.spotify_market,
+                    me,
+                    m,
+                    full=True,
+                    smart_orders={
+                        pid: order
+                        for pid, order in orders.items()
+                        if pid not in preference_playlists
+                    },
+                    availability_audit=audit,
+                    previous_holds=(previous or {}).get("availability_holds", []),
+                    previous_likes=(previous or {}).get("availability_likes", []),
+                    **(
+                        {}
+                        if observed is None
+                        else {
+                            "cache": observed,
+                            "audit_due": spotify_cache.due(now.toordinal()),
+                        }
+                    ),
+                )
+            finally:
+                if observed is not None:  # also what a run stopped by a limit has read
+                    spotify_cache.save(settings, observed)
         source_ref = observation_key or archive.key_for(now)
         if not dry_run:
-            archive.put(settings, source_ref, gzip.compress(json.dumps(live.raw).encode()))
+            body = json.dumps(live.raw)
+            digest = hashlib.sha256(body.encode()).hexdigest()
+            if (previous or {}).get("raw_digest") == digest:
+                source_ref = previous["baseline"]["source_ref"]  # nothing changed: same evidence
+            else:
+                archive.put(settings, source_ref, gzip.compress(body.encode()))
         observed_raw = live.raw
         if package is not None:
             from core import package as package_mod
@@ -168,7 +212,11 @@ def reconcile_run(
                 {u["isrc"] for u in package["unlikes"]},
             )
         members = _curated(m, live)
-        if any(playlist.items is None for playlist in live.playlists.values()):
+        if any(
+            playlist.items is None
+            and not (pid in m.playlists and m.playlists[pid].kind == "archive")
+            for pid, playlist in live.playlists.items()
+        ):
             return actions.RunLog(dry_run=dry_run, errors=["Incomplete curation observation"])
         to_like, next_curation = curation.advance(previous, set(live.liked), members, source_ref)
         plan = reconcile_mod.plan(
@@ -192,7 +240,21 @@ def reconcile_run(
         occurrence_actions, fingerprints = history.occurrence_evidence(
             live.raw, source_ref, (previous or {}).get("occurrence_fingerprints", {})
         )
-        plan = [*plan, *occurrence_actions]
+        if dry_run or not writes:
+            plan = [*plan, *occurrence_actions]
+        elif occurrence_actions:
+            stamp = now.astimezone(timezone.utc).isoformat(timespec="milliseconds")
+            outbox.put(
+                settings,
+                now.strftime("%Y%m%dT%H%M%S%f"),
+                [{"updated_at": stamp.replace("+00:00", "Z"), **a.row} for a in occurrence_actions],
+            )
+        if observed is not None and not audit:
+            # A playlist this run writes needs its row: that is where the new snapshot lands.
+            touched = {a.playlist_id for a in plan if a.kind in actions.SPOTIFY_WRITE_KINDS}
+            plan = [a for a in plan if a.playlist_id in touched or not _unchanged(a, m)]
+        if not dry_run:
+            next_curation["raw_digest"] = digest
         next_curation["availability_checked_on"] = (
             (previous or {}).get("availability_checked_on") if observation_key else today
         )
@@ -227,7 +289,10 @@ def reconcile_run(
         ):
             return actions.RunLog(errors=[error])
 
+    started = False
+
     def checkpoint(remaining):
+        nonlocal started
         if not remaining and next_curation is not None:
             archive.put(
                 settings,
@@ -240,6 +305,7 @@ def reconcile_run(
                 "curation_state": next_curation,
                 "planned": [asdict(a) for a in plan],
                 "operations": remaining,
+                "live_edits": edits,
                 "writes": pending["writes"] if pending else writes,
                 **({"playback_baselines": playback_baselines} if playback_baselines else {}),
             }
@@ -249,18 +315,33 @@ def reconcile_run(
         archive.put(
             settings, archive.pending_key(settings), gzip.compress(json.dumps(data).encode())
         )
+        if not remaining:
+            lane.clear(settings, edits)
+        if pending or started or not writes:
+            return
+        started = True
+        # The intent is visible to the live lane now. A song it placed since this run
+        # looked is missing from the plan, so nothing may be rewritten from it.
+        if set(lane.keys(settings)) - set(edits):
+            archive.put(
+                settings, archive.pending_key(settings), gzip.compress(json.dumps(None).encode())
+            )
+            raise Overtaken
 
-    out = actions.apply(
-        plan,
-        spotify,
-        hub,
-        dry_run,
-        writes=writes,
-        checkpoint=checkpoint,
-        pending=pending["operations"] if pending else None,
-        market=settings.spotify_market,
-        deadline=deadline,
-    )
+    try:
+        out = actions.apply(
+            plan,
+            spotify,
+            hub,
+            dry_run,
+            writes=writes,
+            checkpoint=checkpoint,
+            pending=pending["operations"] if pending else None,
+            market=settings.spotify_market,
+            deadline=deadline,
+        )
+    except Overtaken:
+        return actions.RunLog(skipped=[OVERTAKEN])
     if dry_run and not pending:
         out.snapshot = {
             "observed_at": now.isoformat(),

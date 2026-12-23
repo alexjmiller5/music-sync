@@ -47,7 +47,8 @@ def test_incomplete_liked_http_page_stops_before_any_mutation(settings, mocker):
     client = SpotifyClient(settings, httpx.Client(transport=httpx.MockTransport(handler)))
     with pytest.raises(ValueError, match="Spotify pagination"):
         run.reconcile(settings, dry_run=False, spotify=client, hub=object())
-    put.assert_not_called()
+    saved = [call.args[1] for call in put.call_args_list]
+    assert all(k.startswith("music-sync/spotify-cache/") for k in saved)
     apply.assert_not_called()
     file.assert_not_called()
 
@@ -234,15 +235,6 @@ def test_metadata_retry_keeps_original_archive_reference_and_observation_time(
 
     mocker.patch("core.archive.put", side_effect=fail_raw)
     if writes:
-        # A resumed run that may still mutate Spotify archives a fresh pull first.
-        like = {"kind": "like", "playlist_id": None, "uris": [], "text": None, "count": 0}
-        held = {**pending, "operations": [like, *pending["operations"]]}
-        objects[run.archive.PENDING_KEY] = held_bytes = gzip.compress(json.dumps(held).encode())
-        with pytest.raises(RuntimeError, match="archive offline"):
-            run.reconcile(settings, spotify=sp, hub=hub, now=second, writes=writes)
-        assert objects[run.archive.PENDING_KEY] == held_bytes
-        objects[run.archive.PENDING_KEY] = pending_bytes
-        mocker.patch("core.archive.put", save)
         for read in ("me", "get_playlists"):
             mocker.patch.object(sp, read, side_effect=AssertionError("Spotify read"))
     # Only hub operations remain, so no resume reads or writes Spotify again.
@@ -272,7 +264,7 @@ def test_pending_replay_blocks_reconcile_before_spotify_setup(
 
     monkeypatch.setattr(run.archive, "get", lambda *args: pending)
     monkeypatch.setattr(run.archive, "put", forbidden)
-    monkeypatch.setattr(run, "SpotifyClient", forbidden)
+    monkeypatch.setattr(run, "connect", forbidden)
     monkeypatch.setattr(run, "Hub", forbidden)
     monkeypatch.setattr(run.flags, "file", forbidden)
     out = run.reconcile(settings, dry_run=dry_run, writes=writes)
@@ -315,7 +307,9 @@ def test_the_scheduled_run_reuses_unchanged_smart_playlists(settings, mocker):
         spotify=LiveSpotify(),
         hub=FailingHub(),
     )
-    assert pulled.call_args.kwargs == {
+    kwargs = dict(pulled.call_args.kwargs)
+    assert kwargs.pop("cache") == {"items": {}} and callable(kwargs.pop("audit_due"))
+    assert kwargs == {
         "full": True,
         "smart_orders": {},
         "availability_audit": True,

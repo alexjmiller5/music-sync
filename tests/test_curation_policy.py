@@ -60,7 +60,9 @@ def test_changed_recording_identity_in_saved_track_is_not_an_unlike(
     def state():
         # The incremental mirror cache is a derived read cache, not evidence or state.
         kept = {
-            k: v for k, v in archive_store.items() if not k.startswith("music-sync/mirror-cache/")
+            k: v
+            for k, v in archive_store.items()
+            if not k.startswith(("music-sync/mirror-cache/", "music-sync/spotify-cache/"))
         }
         return copy.deepcopy((hub.tables, kept))
 
@@ -250,8 +252,11 @@ def test_history_is_insert_only_and_unchanged_pull_does_not_repeat_evidence(
     import gzip
     import json
 
+    from core import outbox
+
     hub, sp = Store(), Spotify()
     assert not execute(settings, sp, hub).errors
+    outbox.drain(settings, hub)
     original = {
         k: copy.deepcopy(v)
         for k, v in hub.tables["provenance"].items()
@@ -265,6 +270,7 @@ def test_history_is_insert_only_and_unchanged_pull_does_not_repeat_evidence(
     sp.items[0]["added_at"] = "2026-09-08T00:00:00.000Z"
     sp.snapshot += 1
     assert not execute(settings, sp, hub).errors
+    outbox.drain(settings, hub)
     assert all(hub.tables["provenance"][k] == v for k, v in original.items())
     assert len([k for k in hub.tables["provenance"] if k.startswith("spotify-occurrence:")]) == 2
     first = next(iter(original.values()))
@@ -274,10 +280,10 @@ def test_history_is_insert_only_and_unchanged_pull_does_not_repeat_evidence(
     )
 
 
-def test_partial_history_insert_retry_preserves_ids_and_delays_baseline(settings, archive_store):
+def test_partial_history_insert_retries_without_holding_the_sync(settings, archive_store):
     import gzip
     import json
-    from core import curation
+    from core import archive, curation, outbox
     from core.hub import HubError
 
     class PartialStore(Store):
@@ -295,15 +301,17 @@ def test_partial_history_insert_retry_preserves_ids_and_delays_baseline(settings
             return super().insert_rows(table, rows)
 
     hub, sp = PartialStore(), Spotify(items=[raw()] * 201)
-    assert execute(settings, sp, hub).errors
-    assert curation.state_key(settings.workspace) not in archive_store
+    assert not execute(settings, sp, hub).errors
+    assert json.loads(gzip.decompress(archive_store[archive.PENDING_KEY])) is None
+    with pytest.raises(HubError):
+        outbox.drain(settings, hub)
     original = {
         key: copy.deepcopy(row)
         for key, row in hub.tables["provenance"].items()
         if key.startswith("spotify-occurrence:")
     }
     assert len(original) == 1
-    assert not execute(settings, sp, hub).errors
+    assert outbox.drain(settings, hub) == {"rows": 201, "batches_left": 0}
     assert all(hub.tables["provenance"][key] == row for key, row in original.items())
     assert (
         len([key for key in hub.tables["provenance"] if key.startswith("spotify-occurrence:")])

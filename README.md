@@ -37,7 +37,7 @@ Spotify observations to verify intentional removals and normalization.
 ## Layout
 
 ```
-app.py            Modal shim - one serialized worker, quarter-hour trigger and HTTPS endpoints
+app.py            Modal shim - a live lane, one serialized sync worker, an every-minute trigger and HTTPS endpoints
 src/core/         business logic (plain Python, portable, no Modal imports)
   spotify_client.py  Spotify Web API client (post-2026-02 Development Mode endpoint set)
   hub.py              soma hub HTTP client (pull, push, derive)
@@ -262,10 +262,11 @@ Reusing the UUID with a changed payload returns `409`. Missing, invalid or
 revoked credentials return `401`; malformed requests return `422`; a storage
 failure before the capture is stored returns `503`.
 
-The drain honors Spotify's `Retry-After` for the whole queue (a `429` stops it and
-nothing calls Spotify until then), backs other failures off from one minute to an
-hour, waits while a reconcile recovery is pending, and runs after every accepted
-capture, on status reads that find a capture due, and with the quarter-hour cron.
+The drain honors Spotify's `Retry-After`: a limit on playlist adds stops the queue, a
+limit on anything else holds only the capture that needs it. It backs other failures
+off from one minute to an hour, waits while a sync is rewriting playlists, and runs
+after every accepted capture, on status reads that find a capture due, and every
+minute. A delivered song is then added on top of every smart playlist it matches.
 
 Validated deliveries also report a `spotify_outcome` bound to the same
 `capture_id`, independently of completion of catalog maintenance:
@@ -417,8 +418,8 @@ still apply). The live catalog is not asserted to have changed: follow the
 ## Operating
 
 **Normal use.** Spotify is the editing interface: like songs, edit curated
-playlists, Shazam with Cochlea. With `RECONCILE_ENABLED=1` full reconciliation (every 6 hours, 01:40/07:40/13:40/19:40 UTC;
-Spotify's Development Mode quota cannot sustain an hourly full read)
+playlists, Shazam with Cochlea. With `RECONCILE_ENABLED=1` Shazams and new
+likes are sorted within about a minute, and an hourly sync that reads only what changed
 mirrors those changes into soma, likes newly curated songs, materializes
 smart playlists and trims the inbox. Nothing about the catalog is edited by hand.
 
@@ -772,10 +773,9 @@ a stable ID. Neither path schedules a reminder or notification.
 
 ## Recent-like checks
 
-Full reconciliation runs four times daily at 01:40, 07:40, 13:40 and 19:40 UTC.
-The same cron slot also ticks at minutes 10, 25, 40 and 55. Other ticks can check
-one recent saved-tracks page for workspaces that opt in, with the existing
-reconciliation activation switch enabled. Capture remains event-driven.
+A sync runs hourly. Workspaces that opt in also have one recent saved-tracks page
+checked every minute, with the existing reconciliation activation switch enabled.
+Capture remains event-driven.
 
 Validate before enabling using the supported operator interface:
 
@@ -789,7 +789,7 @@ A disabled workspace's retained recovery is preserved. The first eligible page
 establishes a baseline without replaying old likes. Subsequent new saves can reach
 New songs before the next full sync. A partial page never removes likes; large
 bursts, malformed/non-overlapping windows and arbitrary removals wait for full sync.
-Cooldowns and busy serialized work can delay the fifteen-minute target.
+Cooldowns and a sync that is rewriting playlists can delay a check.
 
 Changed observations are durably archived and checkpointed. An uncertain add is
 never blindly repeated; absent positive live inbox evidence stops for review.
@@ -808,9 +808,8 @@ timestamp through the operator interface:
 printf 'shazam_auto_like_since=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" | just workspace set default
 ```
 
-Only an acknowledged new inbox add of a previously unseen, playable recording
-can start a save. Spotify's actual saved timestamp is mirrored after a matching
-library readback. Older queued captures and existing recordings keep their
-likes. An uncertain write is checked for positive evidence and is never
-repeated blindly. To disable auto-like, set `shazam_auto_like_since=`
-through the same interface.
+Every playable Shazam received from then on is liked, unless it is already liked or you
+unliked that song before. Spotify's saved timestamp is mirrored after a matching library
+readback. Older queued captures keep their likes. An uncertain write is checked for
+positive evidence and is never repeated blindly. To disable auto-like, set
+`shazam_auto_like_since=` through the same interface.

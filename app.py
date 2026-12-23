@@ -26,24 +26,75 @@ image = (
 secrets = [modal.Secret.from_name(APP_NAME)]
 
 
-def _run(dry_run: bool, workspace: str = "default") -> dict:
+SYNC_MINUTES = 55  # a scheduled sync starts once this long has passed since the last
+
+
+def _sync_due(settings, now) -> bool:
+    """Whether the ten-minute check has work: an unfinished sync, or the hourly one.
+    The start is recorded, so a failing sync retries hourly and an interrupted one in minutes."""
+    import gzip
+    import json
+    from datetime import datetime, timedelta
+
+    from core import archive
+
+    key = f"music-sync/last-sync/{settings.workspace}.json.gz"
+    raw = archive.get(settings, key)
+    last = json.loads(gzip.decompress(raw))["started_at"] if raw else None
+    if not last or datetime.fromisoformat(last) + timedelta(minutes=SYNC_MINUTES) <= now:
+        archive.put(
+            settings, key, gzip.compress(json.dumps({"started_at": now.isoformat()}).encode())
+        )
+        return True
+    pending = _pending(settings)
+    return bool(pending) and not pending.get("intent")
+
+
+def _send_evidence(settings) -> None:
+    """History rows waiting in the outbox; whatever fails or runs over waits for the next sync."""
+    import time
+
+    from core import outbox
+    from core.hub import Hub
+
+    try:
+        sent = outbox.drain(
+            settings,
+            Hub(settings.soma_hub_url, settings.soma_hub_token),
+            deadline=time.monotonic() + EVIDENCE_BUDGET,
+        )
+        structlog.get_logger().info("evidence_sent", **sent)
+    except Exception as exc:
+        structlog.get_logger().warning(
+            "evidence_deferred", error_type=type(exc).__name__, **getattr(exc, "diagnostic", {})
+        )
+
+
+def _run(dry_run: bool, workspace: str = "default", scheduled: bool = False) -> dict:
     from datetime import datetime, timezone
 
-    from core import capture_clients, run, workspaces
+    from core import capture_clients, quota, run, workspaces
     from core.config import Settings
 
     settings = workspaces.settings_for(Settings(), workspace)
     if not dry_run and not workspaces.reconcile_enabled(settings):
         return {"skipped": True}
+    if scheduled and not _sync_due(settings, datetime.now(timezone.utc)):
+        return {"skipped": "not due"}
     try:
-        retry_at = capture_clients.spotify_retry_at(settings, datetime.now(timezone.utc))
+        retry_at = capture_clients.spotify_retry_at(
+            settings, datetime.now(timezone.utc), quota.SYNC
+        )
         # Hub-only recovery sends nothing to Spotify, so a cooldown never holds it.
         if retry_at and (dry_run or not run.hub_only(_pending(settings))):
             return {
                 "errors": [f"Spotify rate limited; retry not before {retry_at}"],
                 "retry_at": retry_at,
             }
-        log = run.reconcile(settings, dry_run=dry_run, deadline=_budget())
+        for _ in range(3):
+            log = run.reconcile(settings, dry_run=dry_run, deadline=_budget())
+            if log.skipped != [run.OVERTAKEN]:
+                break
     except Exception as exc:
         retry_at = capture_clients.defer_spotify(
             settings, exc, datetime.now(timezone.utc), save=not dry_run
@@ -72,6 +123,8 @@ def _run(dry_run: bool, workspace: str = "default") -> dict:
         if not dry_run:
             _flag_quietly(settings, [], errors)
         return {"errors": errors}
+    if not dry_run:
+        _send_evidence(settings)
     return {
         "summary": log.summary(),
         "applied": dict(log.applied),
@@ -84,6 +137,7 @@ def _run(dry_run: bool, workspace: str = "default") -> dict:
 
 WORKER_TIMEOUT = 3600
 APPLY_BUDGET = 3000  # seconds of a call after which apply stops cleanly and stays pending
+EVIDENCE_BUDGET = 300  # seconds of history delivery after a sync
 DRAIN_TIMEOUT = 900
 DRAIN_BUDGET = 600  # seconds of a drain call after which remaining captures wait for the next one
 
@@ -137,26 +191,23 @@ def worker(operation: str, body: dict | None = None):
     if not dry_run and os.environ.get("RECONCILE_ENABLED") != "1":
         return {"skipped": True}
     if body.get("all_workspaces") is True:  # the cron: every workspace in turn
-        return {wid: _run(dry_run=False, workspace=wid) for wid in _workspace_ids()}
+        return {wid: _run(False, wid, scheduled=True) for wid in _workspace_ids()}
     if body.get("workspace"):
         return _run(dry_run=dry_run, workspace=body["workspace"])
     return _run(dry_run=dry_run)
 
 
-# One cron slot: four full reads daily, opt-in one-page checks on the other ticks.
-@app.function(image=image, schedule=modal.Cron("10,25,40,55 * * * *"), timeout=WORKER_TIMEOUT)
+# One cron slot: every minute the live lane checks recent likes and sorts what arrived;
+# every ten minutes the worker sees whether a sync is due.
+@app.function(image=image, schedule=modal.Cron("* * * * *"), timeout=60, scaledown_window=2)
 def reconcile_cron():
     from datetime import datetime, timezone
-    from core import quick_likes
 
-    _spawn_drain()
     now = datetime.now(timezone.utc)
-    operation = quick_likes.cron_operation(now)
-    body = {"all_workspaces": True}
-    if operation == "quick_likes":
-        body["scheduled_at"] = now.isoformat()
-    call = worker.spawn(operation, body)
-    return {"call_id": call.object_id}
+    _spawn_drain(now.isoformat())
+    if now.minute % 10:
+        return None
+    return {"call_id": worker.spawn("reconcile", {"all_workspaces": True}).object_id}
 
 
 def _quick_likes(body):
@@ -209,21 +260,54 @@ def capture_consumer():
 
 @app.function(image=image, secrets=secrets, max_containers=1, timeout=DRAIN_TIMEOUT)
 @modal.concurrent(max_inputs=1)
-def capture_drain():
-    """Delivers accepted captures to Spotify, outside the serialized worker."""
+def capture_drain(poll_at: str | None = None):
+    """The live lane, outside the serialized worker: deliver accepted captures, take new
+    likes (on the cron's tick, `poll_at`), then sort whatever arrived."""
     import time
     from datetime import datetime, timezone
 
     from core import capture_clients
     from core.config import Settings
 
-    return capture_clients.drain(
+    deadline = time.monotonic() + DRAIN_BUDGET
+    out = capture_clients.drain(
         Settings(),
         _deliver_queued,
         datetime.now(timezone.utc),
-        deadline=time.monotonic() + DRAIN_BUDGET,
+        deadline=deadline,
         tasks=CAPTURE_TASKS,
     )
+    if poll_at:
+        _quick_likes({"all_workspaces": True, "scheduled_at": poll_at})
+    _sort_new_songs(deadline)
+    return out
+
+
+def _sort_new_songs(deadline: float) -> None:
+    from datetime import datetime, timezone
+
+    from core import sorting, workspaces
+    from core.config import Settings
+    from core.hub import Hub, with_read_retries
+    from core.spotify_client import connect
+
+    base = Settings()
+    for wid in workspaces.ids(base):
+        try:
+            settings = workspaces.settings_for(base, wid)
+            if not workspaces.reconcile_enabled(settings):
+                continue
+            result = sorting.drain(
+                settings,
+                connect(settings, max_429_retries=0),
+                with_read_retries(Hub(settings.soma_hub_url, settings.soma_hub_token)),
+                datetime.now(timezone.utc),
+                deadline,
+            )
+            if any(result.values()):
+                structlog.get_logger().info("new_songs_sorted", **result)
+        except Exception as exc:
+            structlog.get_logger().error("sort_failed", error_type=type(exc).__name__)
 
 
 class _CaptureTasks:
@@ -298,9 +382,9 @@ class _CaptureTasks:
 CAPTURE_TASKS = _CaptureTasks()
 
 
-def _spawn_drain() -> None:
+def _spawn_drain(poll_at: str | None = None) -> None:
     try:
-        capture_drain.spawn()
+        capture_drain.spawn(poll_at)
     except Exception as exc:  # the next request, status read or cron retries it
         structlog.get_logger().error("capture_drain_spawn_failed", error_type=type(exc).__name__)
 
@@ -472,11 +556,9 @@ def _capture_access(body: dict):
 
 def _deliver_queued(client_id: str, payload: dict, received_at: str):
     """The drain's step: the synchronous select/add/catalog delivery of one capture."""
-    import gzip
-    import json
     from datetime import datetime
 
-    from core import archive, capture_clients, workspaces
+    from core import capture_clients, lane, workspaces
     from core import capture as cap
     from core.config import Settings
 
@@ -484,10 +566,9 @@ def _deliver_queued(client_id: str, payload: dict, received_at: str):
     capture_clients.require_active(base, client_id)
     # The client's workspace decides which Spotify and Soma accounts this touches.
     settings = workspaces.settings_for(base, capture_clients.client_workspace(base, client_id))
-    # A pending reconcile, replay or package checkpoint goes first: wait before any
-    # Spotify call (the drain keeps the capture queued and stops).
-    pending = archive.get(settings, archive.pending_key(settings))
-    if pending and json.loads(gzip.decompress(pending)):
+    # A sync that is rewriting playlists goes first: wait before any Spotify call (the
+    # drain keeps the capture queued and stops).
+    if lane.held(settings):
         return {
             "ok": False,
             "message": "Pending recovery; retry after the original operation completes",

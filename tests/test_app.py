@@ -728,7 +728,7 @@ def test_capture_is_still_accepted_while_spotify_throttles_the_drain(capture_api
     second = {**CONSUMER_BODY, "capture_id": "a4af8b79-a4c9-4b7a-a616-553021037845"}
     accepted = post("/capture-consumer", second, token)
     assert accepted.status_code == 202 and accepted.json()["status"] == "queued"
-    assert post.drain()["deferred_until"] is not None, "the whole queue waits out Retry-After"
+    post.drain()
     assert status_of(post, token, second["capture_id"])["status"] == "queued"
 
 
@@ -826,7 +826,7 @@ def test_reconcile_cron_also_starts_a_capture_drain(monkeypatch):
 
     monkeypatch.setattr(app.worker, "spawn", lambda *args: SimpleNamespace(object_id="fc-test"))
     app.reconcile_cron.get_raw_f()()
-    assert spawned == [()]
+    assert len(spawned) == 1 and spawned[0][0], "every tick also polls likes"
 
 
 @pytest.fixture
@@ -1228,7 +1228,7 @@ def test_reconcile_reports_and_retains_spotify_cooldown_without_repeating_reques
     from datetime import datetime, timezone
 
     import httpx
-    from core import archive, capture_clients, config, run
+    from core import archive, config, quota, run
 
     objects, calls, filed = {}, [], []
     store = GateStore(objects)
@@ -1244,7 +1244,7 @@ def test_reconcile_reports_and_retains_spotify_cooldown_without_repeating_reques
         response = httpx.Response(
             429,
             headers={"Retry-After": "43099"},
-            request=httpx.Request("GET", "https://api.spotify.com/v1/me?private=query"),
+            request=httpx.Request("GET", "https://api.spotify.com/v1/me/tracks?private=query"),
             text="private response",
         )
         raise httpx.HTTPStatusError(
@@ -1258,20 +1258,13 @@ def test_reconcile_reports_and_retains_spotify_cooldown_without_repeating_reques
     assert before + 43099 <= until <= datetime.now(timezone.utc).timestamp() + 43099.001
     assert out["errors"] == [f"Spotify rate limited; retry not before {out['retry_at']}"]
     assert "private" not in str(out)
-    assert json.loads(gzip.decompress(objects[capture_clients.SPOTIFY_GATE_KEY])) == {
+    assert json.loads(gzip.decompress(objects[quota.gate_key("likes-read")])) == {
         "retry_at": out["retry_at"]
     }
     assert filed == [out["errors"]]
     assert app.worker.get_raw_f()("reconcile", {}) == out
     assert app.worker.get_raw_f()("reconcile", {"dry_run": True}) == out
     assert len(calls) == 1 and len(filed) == 1
-    assert (
-        capture_clients.drain(
-            settings, lambda *args: pytest.fail("Spotify called"), datetime.now(timezone.utc)
-        )["deferred_until"]
-        == out["retry_at"]
-    )
-
     # During the cooldown only a recovery that sends nothing to Spotify may resume.
     monkeypatch.setattr(run, "reconcile", lambda *a, **k: calls.append(k) or run.actions.RunLog())
     for kind, resumed in (("like", 0), ("hub_insert", 1)):
@@ -1283,7 +1276,7 @@ def test_reconcile_reports_and_retains_spotify_cooldown_without_repeating_reques
     del objects[archive.pending_key(settings)]
     monkeypatch.setattr(run, "reconcile", limited)
 
-    objects[capture_clients.SPOTIFY_GATE_KEY] = gzip.compress(
+    objects[quota.gate_key("likes-read")] = gzip.compress(
         json.dumps({"retry_at": "2000-01-01T00:00:00+00:00"}).encode()
     )
     app.worker.get_raw_f()("reconcile", {})
@@ -1327,25 +1320,35 @@ def test_cron_dispatch_does_not_wait_in_worker_queue(monkeypatch):
         raise AssertionError("cron must not wait for the serialized worker")
 
     monkeypatch.setattr(app.worker, "remote", blocked)
+    cron_at(monkeypatch, 10)
     assert app.reconcile_cron.get_raw_f()() == {"call_id": "fc-test"}
-    assert calls[0][0] in {"reconcile", "quick_likes"}
+    assert calls[0][0] == "reconcile"
     assert calls[0][1]["all_workspaces"] is True
 
 
-@pytest.mark.parametrize("operation", ["reconcile", "quick_likes"])
-def test_quarter_hour_cron_dispatches_the_right_serialized_operation(monkeypatch, operation):
+def cron_at(monkeypatch, minute):
+    import datetime as dt
+
+    class Clock(dt.datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2030, 1, 1, 0, minute, tzinfo=tz)
+
+    monkeypatch.setattr(dt, "datetime", Clock)
+
+
+@pytest.mark.parametrize("minute,checks", [(0, 1), (7, 0), (10, 1), (41, 0)])
+def test_the_sync_check_runs_every_ten_minutes(monkeypatch, minute, checks):
     from types import SimpleNamespace
-    from core import quick_likes
 
     calls = []
-    monkeypatch.setattr(quick_likes, "cron_operation", lambda now: operation)
     monkeypatch.setattr(app.capture_drain, "spawn", lambda *a: None)
     monkeypatch.setattr(
         app.worker, "spawn", lambda *a: calls.append(a) or SimpleNamespace(object_id="fc-test")
     )
-    assert app.reconcile_cron.get_raw_f()() == {"call_id": "fc-test"}
-    assert calls[0][0] == operation and calls[0][1]["all_workspaces"] is True
-    assert ("scheduled_at" in calls[0][1]) == (operation == "quick_likes")
+    cron_at(monkeypatch, minute)
+    app.reconcile_cron.get_raw_f()()
+    assert len(calls) == checks
 
 
 def test_quick_likes_worker_uses_workspace_settings_and_explicit_dry_run(settings, monkeypatch):
@@ -1388,3 +1391,104 @@ def test_reconcile_reports_sanitized_upstream_http_failure(settings, monkeypatch
     assert app._run(dry_run=True) == {
         "errors": ["reconcile stopped before applying anything: Spotify HTTP 503"],
     }
+
+
+@pytest.fixture
+def scheduled(settings, monkeypatch):
+    """Scheduled syncs against one workspace; returns the reconcile calls and a clock."""
+    from datetime import datetime, timedelta, timezone
+
+    from core import config, run
+    from core.actions import RunLog
+
+    monkeypatch.setenv("RECONCILE_ENABLED", "1")
+    monkeypatch.setattr(config, "Settings", lambda: settings)
+    calls, logs = [], []
+
+    def reconcile(*args, **kwargs):
+        calls.append(kwargs)
+        return logs.pop(0) if logs else RunLog()
+
+    monkeypatch.setattr(run, "reconcile", reconcile)
+    start = datetime(2030, 1, 1, tzinfo=timezone.utc)
+
+    def due(minutes):
+        return app._sync_due(settings, start + timedelta(minutes=minutes))
+
+    return calls, logs, due
+
+
+@pytest.mark.parametrize(
+    "pending,retries", [(None, False), ({"operations": []}, True), ({"intent": "package"}, False)]
+)
+def test_a_sync_starts_hourly_and_an_unfinished_one_continues_sooner(
+    settings, scheduled, pending, retries
+):
+    import gzip
+    import json
+
+    from core import archive
+
+    _, _, due = scheduled
+    assert due(0) and not due(10)
+    archive.put(
+        settings, archive.pending_key(settings), gzip.compress(json.dumps(pending).encode())
+    )
+    assert due(20) is retries
+    assert due(60) and due(70) is retries
+
+
+def test_an_overtaken_sync_plans_again_at_once(scheduled):
+    from core import run
+    from core.actions import RunLog
+
+    calls, logs, _ = scheduled
+    logs += [RunLog(skipped=[run.OVERTAKEN]), RunLog()]
+    app._run(False)
+    assert len(calls) == 2
+    logs += [RunLog(skipped=[run.OVERTAKEN])] * 9
+    app._run(False)
+    assert len(calls) == 5, "it gives up until the next sync"
+
+
+def test_history_is_sent_after_a_sync_and_its_failure_is_not_the_syncs(
+    settings, scheduled, monkeypatch
+):
+    from core import archive, hub, outbox
+
+    sent = []
+
+    class Hub:
+        down = True
+
+        def __init__(self, *args):
+            pass
+
+        def insert_rows(self, table, rows):
+            if Hub.down:
+                raise hub.HubError("down")
+            sent.extend(rows)
+
+    monkeypatch.setattr(hub, "Hub", Hub)
+    outbox.put(settings, "run", [{"id": "a"}])
+    assert "errors" in app._run(False) and sent == []
+    Hub.down = False
+    app._run(True)
+    assert sent == [], "a dry run writes nothing"
+    app._run(False)
+    assert sent == [{"id": "a"}]
+    assert archive.keys(settings, "music-sync/evidence-outbox/") == []
+
+
+@pytest.mark.parametrize("poll_at", [None, "2030-01-01T00:00:00+00:00"])
+def test_the_live_lane_delivers_then_polls_on_the_tick_then_sorts(settings, monkeypatch, poll_at):
+    from core import capture_clients, config, sorting
+
+    monkeypatch.setenv("RECONCILE_ENABLED", "1")
+    monkeypatch.setattr(config, "Settings", lambda: settings)
+    order = []
+    monkeypatch.setattr(capture_clients, "drain", lambda *a, **kw: order.append("captures"))
+    monkeypatch.setattr(app, "_quick_likes", lambda body: order.append(body["scheduled_at"]))
+    monkeypatch.setattr(sorting, "drain", lambda *a: order.append("sort") or {"sorted": 1})
+    app.capture_drain.get_raw_f()(poll_at)
+    assert order == ["captures", *([poll_at] if poll_at else []), "sort"]

@@ -85,12 +85,12 @@ PENDING_KEY = "music-sync/pending-reconcile.json.gz"
 SPOTIFY_GATE_KEY = "music-sync/capture-spotify-gate.json.gz"
 
 
-def extend_spotify_gate(settings: Settings, retry_at: str) -> str:
-    """Atomically extend the shared provider floor, across worker and capture drain."""
+def extend_spotify_gate(settings: Settings, retry_at: str, key: str = SPOTIFY_GATE_KEY) -> str:
+    """Atomically extend one provider floor, across worker and capture drain."""
     client = _shared(settings)
     for _ in range(8):
         try:
-            response = client.get_object(Bucket=settings.r2_bucket, Key=SPOTIFY_GATE_KEY)
+            response = client.get_object(Bucket=settings.r2_bucket, Key=key)
         except ClientError as exc:
             if exc.response["Error"]["Code"] != "NoSuchKey":
                 raise
@@ -104,7 +104,7 @@ def extend_spotify_gate(settings: Settings, retry_at: str) -> str:
         try:
             client.put_object(
                 Bucket=settings.r2_bucket,
-                Key=SPOTIFY_GATE_KEY,
+                Key=key,
                 Body=gzip.compress(json.dumps({"retry_at": retry_at}, sort_keys=True).encode()),
                 ContentType="application/gzip",
                 **condition,

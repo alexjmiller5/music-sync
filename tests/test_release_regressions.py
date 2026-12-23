@@ -134,6 +134,10 @@ class Spotify:
     def get_liked(self, market):
         return copy.deepcopy(self.liked)
 
+    def get_liked_page(self, market, offset):
+        rows = self.get_liked(market)
+        return {"total": len(rows), "items": rows[offset : offset + 50], "offset": offset}
+
     def search_track(self, *args):
         return [raw()["item"]]
 
@@ -181,6 +185,11 @@ def archive_store(mocker):
 
     mocker.patch("core.archive.put", side_effect=put)
     mocker.patch("core.archive.get", side_effect=lambda s, k, **kw: objects.get(k), create=True)
+    mocker.patch("core.archive.delete", side_effect=lambda s, k, **kw: objects.pop(k, None))
+    mocker.patch(
+        "core.archive.keys",
+        side_effect=lambda s, prefix, **kw: sorted(k for k in objects if k.startswith(prefix)),
+    )
     mocker.patch("core.run.flags.file")
     return objects
 
@@ -451,7 +460,9 @@ def test_capture_raw_archive_precedes_add_and_trim(settings, archive_store, mock
     original = archive.put
 
     def put(settings, key, data):
-        if key.startswith("music-sync/mirror-cache/"):
+        if key.startswith(
+            ("music-sync/mirror-cache/", "music-sync/live-edits/", "music-sync/sort-queue/")
+        ):
             return original(settings, key, data)
         assert sp.calls == []
         saved = json.loads(gzip.decompress(data))
@@ -508,8 +519,7 @@ def test_capture_revalidates_fresh_inbox_before_fifo(settings, archive_store, mo
     assert [call[0] for call in sp.calls] == ["add"]
 
 
-@pytest.mark.parametrize("cron_operation", ["reconcile", "quick_likes"])
-def test_all_entrypoints_share_one_serial_modal_worker(monkeypatch, cron_operation):
+def test_all_entrypoints_share_one_serial_modal_worker(monkeypatch):
     import app
     from concurrent.futures import ThreadPoolExecutor
     from threading import Lock
@@ -548,13 +558,12 @@ def test_all_entrypoints_share_one_serial_modal_worker(monkeypatch, cron_operati
 
     monkeypatch.setattr(app.worker, "remote", remote)
     monkeypatch.setattr(app.worker, "spawn", spawn)
-    from core import quick_likes
+    from tests.test_app import cron_at
 
-    monkeypatch.setattr(quick_likes, "cron_operation", lambda now: cron_operation)
-    monkeypatch.setattr(app, "_quick_likes", lambda body: {"quick": True})
+    cron_at(monkeypatch, 10)
     monkeypatch.setattr(app.capture_drain, "spawn", lambda *a: None)
     monkeypatch.setenv("RECONCILE_ENABLED", "1")
-    monkeypatch.setattr(app, "_run", lambda **kw: {"reconciled": True})
+    monkeypatch.setattr(app, "_run", lambda *a, **kw: {"reconciled": True})
     monkeypatch.setattr(app, "_workspace_ids", lambda: ["default"])
     monkeypatch.setattr(app, "_capture", lambda body: {"captured": body})
     inputs = [
@@ -565,8 +574,7 @@ def test_all_entrypoints_share_one_serial_modal_worker(monkeypatch, cron_operati
     ]
     with ThreadPoolExecutor(max_workers=4) as pool:
         results = list(pool.map(lambda pair: pair[0](*pair[1]), inputs))
-    assert calls.count("reconcile") == 1 + (cron_operation == "reconcile")
-    assert calls.count("quick_likes") == (cron_operation == "quick_likes")
+    assert calls.count("reconcile") == 2
     assert calls.count("capture") == 2
     assert results == [
         {"call_id": "fc-test"},  # the cron submits the same serialized worker
@@ -608,8 +616,9 @@ def test_conflicting_new_membership_unheart_preserves_original_membership(settin
     assert len(sp.items) == 1
 
 
-def test_recovery_archives_fresh_raw_before_replay(settings, archive_store, mocker):
-    from core import archive
+def test_recovery_applies_the_frozen_plan_without_reading_the_library(
+    settings, archive_store, mocker
+):
 
     hub, sp = Store(kind="smart"), Spotify(items=[])
     hub.tables["playlists"]["P"]["rule"] = {"v": 1}
@@ -617,17 +626,10 @@ def test_recovery_archives_fresh_raw_before_replay(settings, archive_store, mock
     assert execute(settings, sp, hub).errors
     sp.calls.clear()
     backups_before = {k for k in archive_store if k.startswith("raw/")}
-    original = archive.put
-
-    def put(settings, key, data):
-        if key.startswith("raw/"):
-            assert not sp.calls
-            assert json.loads(gzip.decompress(data))["items"]["P"] == []
-        return original(settings, key, data)
-
-    mocker.patch("core.archive.put", side_effect=put)
+    mocker.patch.object(sp, "get_playlists", side_effect=AssertionError("library read"))
+    mocker.patch.object(sp, "get_liked", side_effect=AssertionError("library read"))
     assert not execute(settings, sp, hub).errors
-    assert len({k for k in archive_store if k.startswith("raw/")} - backups_before) == 1
+    assert {k for k in archive_store if k.startswith("raw/")} == backups_before
 
 
 def test_real_spotify_client_chunk_failure_replays_only_missing_uris(settings):
@@ -1148,6 +1150,8 @@ def test_a_cover_set_in_soma_is_uploaded_once_and_restored_if_changed_in_spotify
 def test_outage_preserves_catalog_across_runs_and_restores_delivery(settings, archive_store):
     from datetime import timedelta
 
+    from core import spotify_cache
+
     hub, sp = Store(), Spotify()
     hub.tables["songs"][A].update(title="Song", artists=["Artist"], duration_ms=180000)
     sp.items[0]["item"]["duration_ms"] = 180000
@@ -1167,8 +1171,10 @@ def test_outage_preserves_catalog_across_runs_and_restores_delivery(settings, ar
     # Another outage observation keeps the original membership and first-seen time.
     assert not run.reconcile(settings, spotify=sp, hub=hub, now=NOW + timedelta(days=2)).errors
     available = True
-    recovered = run.reconcile(settings, spotify=sp, hub=hub, now=NOW + timedelta(days=3))
-    assert not recovered.errors
+    for day in range(3, 3 + spotify_cache.SLICES):  # each unavailable song is rechecked in turn
+        assert not run.reconcile(
+            settings, spotify=sp, hub=hub, now=NOW + timedelta(days=day)
+        ).errors
     assert any(c[0] == "add" for c in sp.calls) and any(c[0] == "like" for c in sp.calls)
     assert hub.tables["songs"][A]["first_seen"] == T
     assert hub.tables["playlist_songs"][f"P:{A}"]["added_at"] == T

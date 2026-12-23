@@ -55,6 +55,10 @@ class Settings(BaseSettings):
     # Fernet key that encrypts workspace secrets at rest (core/workspaces.py).
     workspace_secret_key: str = ""
     inbox_cap: int = 100
+    # Background reads stop here for the UTC day, leaving the rest of the unpublished
+    # Spotify quota to Shazams and likes.
+    # shortcut: a guess above one full library read, tune it from music-sync/spotify-usage/.
+    sync_daily_requests: int = 1000
     undo_days: int = 7
     # Which workspace these settings act for (core/workspaces.py); set by
     # workspaces.settings_for, never by env.

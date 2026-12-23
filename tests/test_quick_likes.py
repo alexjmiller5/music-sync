@@ -153,18 +153,7 @@ def test_curated_auto_like_observation_does_not_enter_inbox(settings, store):
     assert sp.calls == []
 
 
-def test_pending_quick_likes_blocks_full_sync_before_provider(settings, store):
-    from core import archive, run
-
-    store[archive.pending_key(settings)] = gzip.compress(
-        json.dumps({"intent": "quick_likes"}).encode()
-    )
-    out = run.reconcile_run(settings, spotify=object(), hub=object())
-    assert out.skipped and not out.applied
-
-
 def test_new_like_checkpoint_restarts_without_readding(settings, store):
-    from core import archive
     from core.hub import HubError
 
     settings.quick_likes_enabled = True
@@ -181,37 +170,29 @@ def test_new_like_checkpoint_restarts_without_readding(settings, store):
     hub.push = fail
     with pytest.raises(HubError):
         quick_likes.run(settings, spotify=sp, hub=hub, now=NOW)
-    pending = json.loads(gzip.decompress(store[archive.pending_key(settings)]))
-    assert pending["intent"] == "quick_likes" and pending["events"][0]["outcome"] == "added"
+    pending = json.loads(gzip.decompress(store[quick_likes.pending_key(settings)]))
+    assert pending["events"][0]["outcome"] == "added"
     hub.push = original
     reads = sp.reads
     assert quick_likes.run(settings, spotify=sp, hub=hub, now=NOW)["completed"] == 1
     assert sp.reads == reads and len([c for c in sp.calls if c[0] == "add"]) == 1
-    assert json.loads(gzip.decompress(store[archive.pending_key(settings)])) is None
+    assert json.loads(gzip.decompress(store[quick_likes.pending_key(settings)])) is None
 
 
 def test_unknown_attempt_without_positive_inbox_evidence_is_never_replayed(settings, store):
-    from core import archive
 
     settings.quick_likes_enabled = True
     sp = RecentSpotify(page(item()))
     hub = FakeHub(INBOX)
     pending = {
-        "intent": "quick_likes",
         "head": {},
         "source_ref": "raw/spotify-pull/quick-likes/test",
         "events": [{"item": item(), "outcome": "unknown", "done": False}],
     }
-    store[archive.pending_key(settings)] = gzip.compress(json.dumps(pending).encode())
+    store[quick_likes.pending_key(settings)] = gzip.compress(json.dumps(pending).encode())
     with pytest.raises(ValueError, match="uncertain"):
         quick_likes.run(settings, spotify=sp, hub=hub, now=NOW)
     assert sp.calls == [] and sp.reads == 0
-
-
-@pytest.mark.parametrize("hour", [1, 7, 13, 19])
-def test_full_sync_slots_are_preserved(hour):
-    assert quick_likes.cron_operation(NOW.replace(hour=hour, minute=40)) == "reconcile"
-    assert quick_likes.cron_operation(NOW.replace(hour=hour, minute=25)) == "quick_likes"
 
 
 def test_stale_tick_skips_before_any_state_or_provider_access(settings, monkeypatch):
@@ -311,7 +292,7 @@ def test_checkpoint_failure_prevents_first_mutation(settings, store, monkeypatch
     original = archive.put
 
     def blocked(s, k, v):
-        if k == archive.pending_key(s):
+        if k == quick_likes.pending_key(s):
             raise RuntimeError("checkpoint failed")
         original(s, k, v)
 
@@ -393,18 +374,16 @@ def test_review_retry_without_pending_never_starts_new_work(settings, store):
 
 
 def test_review_hold_does_not_poll_again_and_positive_evidence_can_finish(settings, store):
-    from core import archive
 
     settings.quick_likes_enabled = True
     sp = RecentSpotify(page(item()))
     hub = FakeHub(INBOX)
     pending = {
-        "intent": "quick_likes",
         "head": {},
         "source_ref": "raw/spotify-pull/quick-likes/test",
         "events": [{"item": item(), "outcome": "unknown", "done": False}],
     }
-    store[archive.pending_key(settings)] = gzip.compress(json.dumps(pending).encode())
+    store[quick_likes.pending_key(settings)] = gzip.compress(json.dumps(pending).encode())
     with pytest.raises(ValueError):
         quick_likes.run(settings, spotify=sp, hub=hub, now=NOW)
     assert quick_likes.run(settings, spotify=sp, hub=hub, now=NOW)["skipped"] == "review_required"
@@ -413,11 +392,6 @@ def test_review_hold_does_not_poll_again_and_positive_evidence_can_finish(settin
         quick_likes.run(settings, spotify=sp, hub=hub, now=NOW, retry_review=True)["completed"] == 1
     )
     assert sp.calls == [] and sp.reads == 0
-
-
-def test_small_scheduler_delay_does_not_turn_full_tick_into_light_poll():
-    assert quick_likes.cron_operation(NOW.replace(hour=7, minute=41, second=5)) == "reconcile"
-    assert quick_likes.cron_operation(NOW.replace(hour=7, minute=55)) == "quick_likes"
 
 
 def test_read_only_429_check_cannot_extend_persisted_gate(settings, store, monkeypatch):

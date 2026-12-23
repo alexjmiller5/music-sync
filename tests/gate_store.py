@@ -24,7 +24,20 @@ class GateStore:
             raise ClientError({"Error": {"Code": "NoSuchKey"}}, "GetObject")
         return {"Body": BytesIO(data), "ETag": '"' + sha256(data).hexdigest() + '"'}
 
-    def put_object(self, *, Bucket, Key, Body, ContentType, **conditions):
+    def delete_object(self, *, Bucket, Key):
+        with self.lock:
+            self.objects.pop(Key, None)
+
+    def get_paginator(self, name):
+        assert name == "list_objects_v2"
+        return self
+
+    def paginate(self, *, Bucket, Prefix):
+        with self.lock:
+            found = sorted(key for key in self.objects if key.startswith(Prefix))
+        return [{"Contents": [{"Key": key} for key in found]}]
+
+    def put_object(self, *, Bucket, Key, Body, ContentType=None, **conditions):
         self.before_write(Body)
         with self.lock:
             previous = self.objects.get(Key)

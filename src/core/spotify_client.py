@@ -13,6 +13,7 @@ from urllib.parse import urlsplit
 import httpx
 import structlog
 
+from core import quota
 from core.config import Settings
 
 log = structlog.get_logger()
@@ -34,7 +35,18 @@ class SpotifyAuthError(RuntimeError):
     """The refresh token is dead (invalid_grant). Re-mint with scripts/spotify_auth.py."""
 
 
+def connect(settings: Settings, role: str = "live", **kwargs) -> "SpotifyClient":
+    """A client that respects and records the app's shared Spotify limits (core/quota.py)."""
+    from core.quota import Quota
+
+    client = SpotifyClient(settings, **kwargs)
+    client.quota = Quota(settings, role, settings.sync_daily_requests if role == "sync" else None)
+    return client
+
+
 class SpotifyClient:
+    quota = None
+
     def __init__(
         self,
         settings: Settings,
@@ -64,6 +76,8 @@ class SpotifyClient:
         refreshed = False
         consecutive_429s = 0
         while True:
+            if self.quota:
+                self.quota.before(method, url)
             resp = self._http.request(
                 method,
                 url,
@@ -77,11 +91,16 @@ class SpotifyClient:
                 continue
             if resp.status_code == 429:
                 consecutive_429s += 1
-                if consecutive_429s > self._max_429_retries:
-                    resp.raise_for_status()
                 wait = float(resp.headers.get("Retry-After", "1"))
-                log.warning("spotify_rate_limited", retry_after=wait)
-                if wait > MAX_429_WAIT:
+                log.warning(
+                    "spotify_rate_limited",
+                    retry_after=wait,
+                    blocked=quota.blocked(resp),
+                    endpoint=quota.bucket(method, resp.request.url.path),
+                )
+                if consecutive_429s > self._max_429_retries or wait > MAX_429_WAIT:
+                    if self.quota:
+                        self.quota.limited(resp)
                     resp.raise_for_status()
                 time.sleep(wait)
                 continue
@@ -156,6 +175,20 @@ class SpotifyClient:
     def get_recent_likes(self, market: str) -> dict:
         """One partial page; callers must never interpret absence as an unlike."""
         return self._get(f"{API}/v1/me/tracks", {"limit": 50, "offset": 0, "market": market})
+
+    def get_liked_page(self, market: str, offset: int) -> dict:
+        """One page of liked songs, newest first; only a complete collection proves absence."""
+        body = self._get(f"{API}/v1/me/tracks", {"limit": 50, "offset": offset, "market": market})
+        total, items = body.get("total"), body.get("items")
+        if (
+            type(total) is not int
+            or not isinstance(items, list)
+            or body.get("offset") != offset
+            or len(items) != max(0, min(50, total - offset))
+            or any(not (row.get("track") or {}).get("id") for row in items)
+        ):
+            raise ValueError("Spotify pagination: incomplete liked page")
+        return body
 
     def get_liked(self, market: str) -> list[dict]:
         items = self._paginate(f"{API}/v1/me/tracks", {"limit": 50, "market": market})
