@@ -150,6 +150,8 @@ def settings_for(base: Settings, workspace: str) -> Settings:
     update = {k: v for k, v in (record or {}).items() if k in USER_FIELDS}
     if "playback_preferences" in update:
         update["playback_preferences"] = _playback_preferences(update["playback_preferences"])
+    if workspace != DEFAULT:  # the web player cookies are the owner's own login
+        update |= {"spotify_sp_dc": "", "spotify_sp_t": ""}
     return base.model_copy(update={**update, "workspace": workspace})
 
 

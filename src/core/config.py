@@ -45,6 +45,9 @@ class Settings(BaseSettings):
     spotify_client_id: str
     spotify_client_secret: str
     spotify_refresh_token: str
+    # Cookies of the owner's signed-in web player (core/web_client.py); empty = official API only.
+    spotify_sp_dc: str = ""
+    spotify_sp_t: str = ""
     spotify_market: str = "US"
     soma_hub_url: str
     soma_hub_token: str

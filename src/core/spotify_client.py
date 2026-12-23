@@ -36,10 +36,16 @@ class SpotifyAuthError(RuntimeError):
 
 
 def connect(settings: Settings, role: str = "live", **kwargs) -> "SpotifyClient":
-    """A client that respects and records the app's shared Spotify limits (core/quota.py)."""
+    """A client that respects and records the app's shared Spotify limits (core/quota.py),
+    through the web player when its cookies are configured (core/web_client.py)."""
     from core.quota import Quota
 
-    client = SpotifyClient(settings, **kwargs)
+    if settings.spotify_sp_dc and settings.spotify_sp_t:
+        from core.web_client import WebClient
+
+        client = WebClient(settings, **kwargs)
+    else:
+        client = SpotifyClient(settings, **kwargs)
     client.quota = Quota(settings, role, settings.sync_daily_requests if role == "sync" else None)
     return client
 

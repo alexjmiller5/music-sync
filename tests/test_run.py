@@ -13,8 +13,10 @@ import pytest
 
 
 @pytest.fixture(autouse=True)
-def archive_read(mocker):
-    mocker.patch("core.archive.get", return_value=None)
+def archive_read(monkeypatch):
+    # monkeypatch, like the tests that replace it again: with mocker the undo order left the
+    # fake in place for every later test file.
+    monkeypatch.setattr("core.archive.get", lambda *args, **kwargs: None)
 
 
 class DeadSpotify:

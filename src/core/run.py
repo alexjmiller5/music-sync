@@ -10,7 +10,7 @@ import httpx
 import structlog
 
 from core import actions, archive, curation, flags, history, lane, mirror, metadata
-from core import outbox, playback, spotify_cache
+from core import outbox, playback, quota, spotify_cache
 from core import reconcile as reconcile_mod
 from core.config import PlaybackPreference, Settings
 from core.hub import Hub, with_read_retries
@@ -376,6 +376,11 @@ def reconcile_run(
                 ],
             },
         }
+    if quota.web_ended(settings):
+        out.flags.append(
+            "Spotify signed Music Sync out of the web player, so the slower official limits "
+            "apply again: store fresh cookies (README, Spotify web session)"
+        )
     names = {p.id: p.name for p in m.playlists.values()} if not pending else {}
     out.review_items = [
         {

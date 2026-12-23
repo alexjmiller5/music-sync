@@ -5,6 +5,9 @@
 SPOTIFY_CLIENT_ID=op://Music Sync/Music Sync ENV/SPOTIFY_CLIENT_ID
 SPOTIFY_CLIENT_SECRET=op://Music Sync/Music Sync ENV/SPOTIFY_CLIENT_SECRET
 SPOTIFY_REFRESH_TOKEN=op://Music Sync/Music Sync ENV/SPOTIFY_REFRESH_TOKEN
+# The owner's signed-in web player cookies (core/web_client.py); they last about a year.
+SPOTIFY_SP_DC=op://Music Sync/Music Sync ENV/SPOTIFY_SP_DC
+SPOTIFY_SP_T=op://Music Sync/Music Sync ENV/SPOTIFY_SP_T
 SOMA_HUB_URL=op://Music Sync/Music Sync ENV/SOMA_HUB_URL
 SOMA_HUB_TOKEN=op://Music Sync/Music Sync ENV/SOMA_HUB_TOKEN
 R2_ACCOUNT_ID=op://Music Sync/Music Sync ENV/R2_ACCOUNT_ID

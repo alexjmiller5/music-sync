@@ -70,8 +70,30 @@ def _parse(value: str) -> datetime:
     return datetime.fromisoformat(value.replace("Z", "+00:00"))
 
 
+def web_open(settings, now: datetime) -> bool:
+    """Whether the web player's route (core/web_client.py), which has none of these limits,
+    is configured and has not just failed."""
+    if not (settings.spotify_sp_dc and settings.spotify_sp_t):
+        return False
+    gate = _read(settings, gate_key("web"))
+    return not gate or _parse(gate["retry_at"]) <= now
+
+
+def web_ended(settings) -> bool:
+    """Whether Spotify last refused the web player cookies themselves."""
+    return bool(settings.spotify_sp_dc and (_read(settings, gate_key("web")) or {}).get("ended"))
+
+
+def close_web(settings, until: datetime, ended: bool) -> None:
+    gate = {"retry_at": until.isoformat(), "ended": ended}
+    archive.put(settings, gate_key("web"), gzip.compress(json.dumps(gate).encode()))
+
+
 def retry_at(settings, now: datetime, buckets=()) -> str | None:
-    """The latest not-before among the shared gate and these endpoint groups."""
+    """The latest not-before among the shared gate and these endpoint groups. None while
+    the web player's route serves them (it takes over every group callers name here)."""
+    if buckets and web_open(settings, now):
+        return None
     held = [g["retry_at"] for n in ("all", *buckets) if (g := _read(settings, gate_key(n)))]
     return max((t for t in held if _parse(t) > now), key=_parse, default=None)
 

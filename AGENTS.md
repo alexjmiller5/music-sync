@@ -26,9 +26,24 @@ runs in tests, locally, or on any future platform.
   same rules and adds it on top of every match. A rule that needs a genre or year waits
   for the lookup, with backoff. An add with an unknown outcome is never repeated. Exact
   positions, removals and anything left over belong to the sync.
-- Spotify uses its own Music Sync developer app and OAuth refresh grant. Never
-  reuse a terminal client or another service's client credentials. Development
-  Mode quota is shared across the owning developer account, even with separate apps.
+- **Two routes to Spotify**, one interface (`spotify_client.connect`). The owner's
+  workspace reads and writes through the web player's private endpoints with its own
+  browser session (`core/web_client.py`, `core/web_session.py`, ported from
+  [spogo](https://github.com/openclaw/spogo)): no developer quota applies there. The
+  official API (Music Sync's own developer app and OAuth grant) keeps new
+  playlists, covers and unfollows, serves every other workspace, and takes over when the
+  web route definitely changed nothing. A web write with an unknown outcome (5xx,
+  timeout) is raised, never sent again by either route. The owner approved this route
+  knowing Spotify's user guidelines forbid automation: keep its traffic low (cached
+  tracks, cached session, at most 8 parallel reads) and never add a scrape to it.
+- The web session is a dedicated sign-in, stored only as `SPOTIFY_SP_DC` / `SPOTIFY_SP_T`
+  in the project's ENV item; the opened session is Fernet-encrypted at
+  `music-sync/spotify-web-session.gz`, and track facts are cached in
+  `music-sync/spotify-tracks.json.gz`. Never reuse another browser's cookies, a terminal
+  client or another service's credentials. A failed session or a web 429 closes the `web`
+  gate (15 minutes or more); refused cookies also raise a flag on every sync.
+- A playlist's web `revision` equals the official `snapshot_id`, and web edits are atomic
+  against the revision just read, so a replacement or a removal is one request.
 - New flag batches require the workspace’s `flags_task_config` Soma binding.
   Title, project defaults, columns and open statuses stay in the workspace.
   `soma_flags.py` retains per-workspace notification batches in the existing
@@ -98,6 +113,8 @@ runs in tests, locally, or on any future platform.
   any other 429 closes the shared gate, `music-sync/capture-spotify-gate.json.gz`. Every
   client comes from `spotify_client.connect`, which refuses a request behind a closed
   gate and counts the rest under `music-sync/spotify-usage/<day>/<live|sync>.json.gz`.
+  These gates and counts cover the official API only: `quota.retry_at` reports nothing
+  held while the web route is open.
   Sync reads stop at `sync_daily_requests` per UTC day. A shorter cooldown never
   replaces a later one: gates are extended with R2 ETag conditional writes; definite
   conflicts re-read before retrying. A sync that meets a closed gate returns its
@@ -447,6 +464,8 @@ runs in tests, locally, or on any future platform.
 app.py                       Modal shim: serialized worker, cron and proxy-auth endpoints
 src/core/
   spotify_client.py          Spotify Web API client (post-2026-02 Development Mode endpoint set)
+  web_client.py              the same methods through the web player's private endpoints
+  web_session.py             web player sign-in from browser cookies, persisted queries
   hub.py                     soma hub HTTP client (pull, push, derive)
   table_pull.py              soma's incremental table-pull helper (vendored verbatim)
   mirror.py                  load the mirror (songs, playlists, playlist_songs) from the hub

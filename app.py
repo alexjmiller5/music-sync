@@ -767,7 +767,7 @@ def _rules(body: dict):
 
     from core import covers, mirror, smart
     from core.hub import Hub, with_read_retries
-    from core.spotify_client import SpotifyClient
+    from core.spotify_client import connect
 
     settings = _settings(body)
     hub = with_read_retries(Hub(settings.soma_hub_url, settings.soma_hub_token))
@@ -776,7 +776,7 @@ def _rules(body: dict):
         return smart.listing(m)
     if _pending(settings):
         return JSONResponse({"ok": False, "message": "pending recovery"}, status_code=409)
-    spotify = SpotifyClient(settings)
+    spotify = connect(settings)
     me = spotify.me()["id"]
     listing = spotify.get_playlists()
     owned = {p["id"]: p["name"] for p in listing if (p.get("owner") or {}).get("id") == me}

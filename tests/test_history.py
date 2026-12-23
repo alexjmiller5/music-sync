@@ -76,6 +76,20 @@ def test_catalog_pull_exhausts_keyset_pages_and_preserves_revisions():
     assert requests[0]["limit"] == 200 and requests[1]["after"] == "next"
 
 
+def test_only_other_songs_dates_or_order_are_a_new_observation():
+    first, second = raw(added="2026-01-01T00:00:00Z"), raw(added="2026-01-02T00:00:00Z")
+    _, stamps = history.occurrence_evidence({"items": {"P": [first, second]}}, "raw/a", {})
+
+    def rows(*items):
+        return len(history.occurrence_evidence({"items": {"P": items}}, "raw/b", stamps)[0])
+
+    other_route = {**first, "added_by": None, "item": {**first["item"], "popularity": 7}}
+    assert rows(other_route, second) == 0
+    assert rows({**first, "added_at": "2026-01-03T00:00:00Z"}, second) == 2
+    assert rows(second, first) == 2
+    assert rows(first) == 1
+
+
 def test_reused_playlists_keep_their_fingerprint_and_emit_no_evidence():
     from core import history
 

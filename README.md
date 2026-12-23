@@ -40,6 +40,7 @@ Spotify observations to verify intentional removals and normalization.
 app.py            Modal shim - a live lane, one serialized sync worker, an every-minute trigger and HTTPS endpoints
 src/core/         business logic (plain Python, portable, no Modal imports)
   spotify_client.py  Spotify Web API client (post-2026-02 Development Mode endpoint set)
+  web_client.py      the same methods through the web player, web_session.py signs in
   hub.py              soma hub HTTP client (pull, push, derive)
   mirror.py           load the mirror (songs, playlists, playlist_songs) from the hub
   rules.py            rule JSON validation, -> SQL, -> description
@@ -556,6 +557,15 @@ recognitions create-only with explicitly estimated dates.
    App credentials are never shared with Derivations or a terminal client.
    Spotify Development Mode apps still share their developer account quota
    ([Spotify quota policy](https://developer.spotify.com/blog/2026-07-23-web-api-quota-updates)).
+   **Spotify web session** (optional, avoids the developer quota) - sign in to
+   [open.spotify.com](https://open.spotify.com) in a private browser window used for
+   nothing else, copy the `sp_dc` and `sp_t` cookies (developer tools, Application,
+   Cookies) into `SPOTIFY_SP_DC` and `SPOTIFY_SP_T` of the `Music Sync ENV` item, close
+   the window **without signing out** and re-run the deploy workflow. The cookies last
+   about a year; "Sign out everywhere" on the Spotify account ends them. Music Sync flags
+   refused cookies and uses the official API meanwhile. Empty values keep the official
+   API only. These are Spotify's undocumented web player endpoints: they can change, and
+   Spotify's user guidelines forbid automated use, so the account is at some risk.
 3. **Modal proxy-auth token for the legacy Shazam shortcut** - minted once in the
    Modal dashboard under Settings -> Proxy Auth Tokens, stored as `MODAL_KEY`
    / `MODAL_SECRET` in `iOS Shortcuts ENV`. The shortcut posts to `/capture`
