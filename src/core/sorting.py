@@ -18,7 +18,7 @@ from core.hub import HubError
 
 log = structlog.get_logger()
 LOOKUPS = {"deezer_genres_any", "genre_any", "mb_tags_any", "first_year"}
-MAX_ATTEMPTS = 8  # about four hours; reconcile sorts whatever is left
+MAX_ATTEMPTS = 8  # about two hours; reconcile sorts whatever is left
 
 
 def _prefix(settings) -> str:
