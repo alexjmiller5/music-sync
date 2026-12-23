@@ -10,9 +10,10 @@ from tests.hubsim import HubReads
 
 
 @pytest.fixture(autouse=True)
-def archive_io(mocker):
-    mocker.patch("core.archive.get", return_value=None)
-    mocker.patch("core.archive.put")
+def archive_io(monkeypatch):
+    # monkeypatch, like the tests below: mixing it with mocker leaves the fakes behind.
+    monkeypatch.setattr("core.archive.get", lambda *a, **kw: None)
+    monkeypatch.setattr("core.archive.put", lambda *a, **kw: None)
 
 
 NOW = datetime(2026, 9, 8, 12, 0, tzinfo=timezone.utc)
