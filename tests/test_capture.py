@@ -763,6 +763,9 @@ def test_queued_capture_uses_only_inbox_context_and_retains_deleted_curation(set
     assert outcome == ["unknown", "added"]
     assert {q[0] for q in hub.queries} == {"playlists", "songs", "playlist_songs", "provenance"}
     assert len(hub.queries) == 4
+    evidence = [f["and"][-1]["value"] for t, f, _ in hub.queries if t == "provenance"]
+    assert evidence == [[result["isrc"]]]  # a request per four songs: only this one's
+    assert not any(e.get("to_ref") == old for e in hub.tables["provenance"])
     cache.assert_not_called()
     save.assert_not_called()
 

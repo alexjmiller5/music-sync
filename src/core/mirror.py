@@ -264,8 +264,13 @@ def capture_playlists(hub) -> list[dict]:
     )
 
 
-def capture_mirror(hub, playlists: list[dict], isrcs: set[str]) -> Mirror:
-    """Fresh context for the live inbox and selected recording, independent of cache age."""
+def capture_mirror(
+    hub, playlists: list[dict], isrcs: set[str], observed: set[str] | None = None
+) -> Mirror:
+    """Fresh context for the live inbox and selected recording, independent of cache age.
+
+    Evidence costs a request per four songs, so only the `observed` ones (default all) load it.
+    """
     rows = {"playlists": playlists, "songs": [], "playlist_songs": []}
     evidence = []
     ids = sorted(isrcs)
@@ -283,7 +288,7 @@ def capture_mirror(hub, playlists: list[dict], isrcs: set[str]) -> Mirror:
                 "provenance",
                 PROV_COLS,
                 "to_ref",
-                chunk,
+                [i for i in chunk if observed is None or i in observed],
                 {
                     "to_kind": "songs",
                     "rel": "evidence_of",

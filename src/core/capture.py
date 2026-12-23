@@ -184,7 +184,7 @@ def capture(
         raw_items, observed_items = None, _catalog_inbox(hub, inbox.id)
     if scoped:
         m = mirror_mod.capture_mirror(
-            hub, playlists, {isrc, *(it.isrc for it in observed_items if it.isrc)}
+            hub, playlists, {isrc, *(it.isrc for it in observed_items if it.isrc)}, {isrc}
         )
     known = m.songs.get(isrc)
     like_uri = {}
@@ -246,7 +246,21 @@ def capture(
     )
     observations = metadata.observation_actions(
         m,
-        Live({}, {}, {}, [resolved, *(it for it in observed_items if it.observed)]),
+        # The sync observes the rest of New songs; here only one the catalog has no song for,
+        # because this delivery may push it out of the playlist.
+        Live(
+            {},
+            {},
+            {},
+            [
+                resolved,
+                *(
+                    it
+                    for it in observed_items
+                    if it.observed and (not scoped or it.isrc == isrc or it.isrc not in m.songs)
+                ),
+            ],
+        ),
         now,
         source_ref=source_ref,
         market=settings.spotify_market,
