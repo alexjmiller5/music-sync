@@ -7,7 +7,6 @@ are unit-tested with mocks.
 """
 
 import base64
-import re
 import time
 from urllib.parse import urlsplit
 
@@ -37,28 +36,16 @@ class SpotifyAuthError(RuntimeError):
 
 
 def connect(settings: Settings, role: str = "live", **kwargs) -> "SpotifyClient":
-    """A client that respects and records each app's Spotify limits (core/quota.py).
+    """A client that respects and records the app's shared Spotify limits (core/quota.py)."""
+    from core.quota import Quota
 
-    With two apps the live lane prefers the first and the sync the second, so background
-    reads do not spend what Shazams and likes need; either takes over when one is blocked.
-    """
-    budget = settings.sync_daily_requests if role == "sync" else None
-    clients = []
-    for app in filter(None, (settings, settings.second_app())):
-        client = SpotifyClient(app, **kwargs)
-        client.quota = quota.Quota(app, role, budget)
-        clients.append(client)
-    if role == "sync":
-        clients.reverse()
-    if len(clients) == 2:
-        clients[0].spare = clients[1]
-    return clients[0]
+    client = SpotifyClient(settings, **kwargs)
+    client.quota = Quota(settings, role, settings.sync_daily_requests if role == "sync" else None)
+    return client
 
 
 class SpotifyClient:
     quota = None
-    # The other developer app, for requests this one may not send now.
-    spare = None
 
     def __init__(
         self,
@@ -80,57 +67,17 @@ class SpotifyClient:
         )
         if resp.status_code == 400 and "invalid_grant" in resp.text:
             raise SpotifyAuthError(f"invalid_grant: {resp.json().get('error_description', '')}")
-        if resp.status_code == 429 and self.quota:
-            self.quota.limited(resp)
         resp.raise_for_status()
         self._token = resp.json()["access_token"]
 
-    def _stands_aside(self, exc: httpx.HTTPStatusError | SpotifyAuthError) -> bool:
-        """Spotify definitely did not act, and the other app may be allowed to."""
-        if isinstance(exc, httpx.HTTPStatusError):
-            if exc.response.status_code == 429:
-                return True
-            refused = exc.request.url.host == "accounts.spotify.com" or (
-                exc.response.status_code == 403
-                and re.search("registered|premium", exc.response.text, re.I)
-            )
-            if not refused or exc.response.status_code >= 500:
-                return False
-        # The first app's own trouble is reported, never hidden behind the second.
-        if not self._s.spotify_app:
-            return False
-        log.warning("spotify_second_app_refused")
-        self.quota.refused()
-        return True
-
     def _request(self, method: str, url: str, headers: dict | None = None, **kwargs):
-        try:
-            return self._send(method, url, headers, **kwargs)
-        except (httpx.HTTPStatusError, SpotifyAuthError) as exc:
-            if self.spare is None or not self._stands_aside(exc):
-                raise
-            first = exc
-        try:
-            return self.spare._send(method, url, headers, **kwargs)
-        except (httpx.HTTPStatusError, SpotifyAuthError) as exc:
-            if not self.spare._stands_aside(exc):
-                raise
-            # Both are closed: report the limit that ends first.
-            limits = [
-                e
-                for e in (first, exc)
-                if isinstance(e, httpx.HTTPStatusError) and e.response.status_code == 429
-            ]
-            raise min(limits, key=lambda e: float(e.response.headers.get("Retry-After", "1")))
-
-    def _send(self, method: str, url: str, headers: dict | None = None, **kwargs):
+        if self._token is None:
+            self._refresh_token()
         refreshed = False
         consecutive_429s = 0
         while True:
             if self.quota:
                 self.quota.before(method, url)
-            if self._token is None:
-                self._refresh_token()
             resp = self._http.request(
                 method,
                 url,

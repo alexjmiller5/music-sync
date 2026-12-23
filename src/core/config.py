@@ -45,13 +45,6 @@ class Settings(BaseSettings):
     spotify_client_id: str
     spotify_client_secret: str
     spotify_refresh_token: str
-    # A second developer app on its own Spotify account, authorized for the same library.
-    # Its limits are separate, so work moves to whichever app is open. Empty = one app.
-    spotify_client_id_2: str = ""
-    spotify_client_secret_2: str = ""
-    spotify_refresh_token_2: str = ""
-    # Which app these settings act as ("" or "2"); set by second_app, never by env.
-    spotify_app: str = ""
     spotify_market: str = "US"
     soma_hub_url: str
     soma_hub_token: str
@@ -76,24 +69,6 @@ class Settings(BaseSettings):
     flags_task_config: dict | None = None
     # Soma task binding for "Reconcile capture" tasks; falls back to flags_task_config.
     capture_task_config: dict | None = None
-
-    def second_app(self) -> "Settings | None":
-        """These settings as the second app. Its grant opens the default library only."""
-        found = (
-            self.spotify_client_id_2,
-            self.spotify_client_secret_2,
-            self.spotify_refresh_token_2,
-        )
-        if self.spotify_app or self.workspace != "default" or not all(found):
-            return None
-        return self.model_copy(
-            update={
-                "spotify_app": "2",
-                "spotify_client_id": found[0],
-                "spotify_client_secret": found[1],
-                "spotify_refresh_token": found[2],
-            }
-        )
 
     @field_validator("shazam_auto_like_since")
     @classmethod

@@ -2,8 +2,7 @@
 
 Spotify counts quota per developer account in unpublished endpoint groups and asks
 only that the affected endpoints stop. Each group here has its own not-before time,
-so a blocked library read never holds a playlist add. Two apps on two developer
-accounts have separate gates and counts; a request goes to whichever is open.
+so a blocked library read never holds a playlist add.
 """
 
 import gzip
@@ -17,8 +16,6 @@ from core import archive
 
 # A wait this long is a quota block even when the response carries no reason.
 SHORT_WAIT = 30.0
-# How long the second app rests after Spotify refuses the app itself.
-REFUSED = timedelta(hours=1)
 API = "https://api.spotify.com"
 READS = {"likes-read", "playlist-read", "tracks", "search", "other"}
 # What sorting one new song cannot do without.
@@ -41,10 +38,8 @@ def bucket(method: str, path: str) -> str:
     return "other"
 
 
-def gate_key(name: str, app: str = "") -> str:
+def gate_key(name: str) -> str:
     """`all` (a plain rate limit, or a sign-in one) keeps the original object."""
-    if app:
-        return f"music-sync/spotify-gates/app-{app}/{name}.json.gz"
     return archive.SPOTIFY_GATE_KEY if name == "all" else f"music-sync/spotify-gates/{name}.json.gz"
 
 
@@ -76,28 +71,9 @@ def _parse(value: str) -> datetime:
 
 
 def retry_at(settings, now: datetime, buckets=()) -> str | None:
-    """When every one of these endpoint groups is open on some app; None when they are now."""
-
-    def gate(app, name):
-        held = (_read(settings, gate_key(name, app)) or {}).get("retry_at")
-        return held if held and _parse(held) > now else None
-
-    def closed(app):
-        shared = gate(app, "all")
-        return {
-            n: max(
-                (t for t in (shared, n != "all" and gate(app, n)) if t), key=_parse, default=None
-            )
-            for n in buckets or ("all",)
-        }
-
-    first = closed(settings.spotify_app)
-    if any(first.values()) and settings.second_app():
-        second = closed("2")
-        first = {
-            n: min(t, second[n], key=_parse) if t and second[n] else None for n, t in first.items()
-        }
-    return max((t for t in first.values() if t), key=_parse, default=None)
+    """The latest not-before among the shared gate and these endpoint groups."""
+    held = [g["retry_at"] for n in ("all", *buckets) if (g := _read(settings, gate_key(n)))]
+    return max((t for t in held if _parse(t) > now), key=_parse, default=None)
 
 
 def held_error(method: str, url: str, until: str, now: datetime) -> httpx.HTTPStatusError:
@@ -138,9 +114,7 @@ class Quota:
         self._day, self._counts = None, {}
 
     def _key(self):
-        app = self._settings.spotify_app
-        name = f"{self._role}-app-{app}" if app else self._role
-        return f"music-sync/spotify-usage/{self._day}/{name}.json.gz"
+        return f"music-sync/spotify-usage/{self._day}/{self._role}.json.gz"
 
     def _roll(self, now):
         if self._day != now.date().isoformat():
@@ -152,8 +126,7 @@ class Quota:
         name = bucket(method, path)
         for gate in ("all", name):
             if gate not in self._held:
-                key = gate_key(gate, self._settings.spotify_app)
-                self._held[gate] = (_read(self._settings, key) or {}).get("retry_at")
+                self._held[gate] = (_read(self._settings, gate_key(gate)) or {}).get("retry_at")
         until = max(
             (t for g in ("all", name) if (t := self._held[g]) and _parse(t) > now),
             key=_parse,
@@ -180,11 +153,3 @@ class Quota:
         exc = httpx.HTTPStatusError("limited", request=response.request, response=response)
         until = capture_clients.defer_spotify(self._settings, exc, self._clock())
         self._held[blocked(response)] = until
-        # Retained here for the app that sent it; a caller must not hold the other one.
-        response.headers["X-Held-Until"] = until
-
-    def refused(self) -> None:
-        """Rest an app Spotify does not accept (no Premium on its account, a dead grant)."""
-        until = (self._clock() + REFUSED).strftime("%Y-%m-%dT%H:%M:%S.000Z")
-        key = gate_key("all", self._settings.spotify_app)
-        self._held["all"] = archive.extend_spotify_gate(self._settings, until, key)

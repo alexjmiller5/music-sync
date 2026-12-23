@@ -5,10 +5,6 @@
 SPOTIFY_CLIENT_ID=op://Music Sync/Music Sync ENV/SPOTIFY_CLIENT_ID
 SPOTIFY_CLIENT_SECRET=op://Music Sync/Music Sync ENV/SPOTIFY_CLIENT_SECRET
 SPOTIFY_REFRESH_TOKEN=op://Music Sync/Music Sync ENV/SPOTIFY_REFRESH_TOKEN
-# Optional second developer app on its own Spotify account, same library.
-SPOTIFY_CLIENT_ID_2=op://Music Sync/Music Sync ENV/SPOTIFY_CLIENT_ID_2
-SPOTIFY_CLIENT_SECRET_2=op://Music Sync/Music Sync ENV/SPOTIFY_CLIENT_SECRET_2
-SPOTIFY_REFRESH_TOKEN_2=op://Music Sync/Music Sync ENV/SPOTIFY_REFRESH_TOKEN_2
 SOMA_HUB_URL=op://Music Sync/Music Sync ENV/SOMA_HUB_URL
 SOMA_HUB_TOKEN=op://Music Sync/Music Sync ENV/SOMA_HUB_TOKEN
 R2_ACCOUNT_ID=op://Music Sync/Music Sync ENV/R2_ACCOUNT_ID

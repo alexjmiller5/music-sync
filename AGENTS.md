@@ -26,16 +26,9 @@ runs in tests, locally, or on any future platform.
   same rules and adds it on top of every match. A rule that needs a genre or year waits
   for the lookup, with backoff. An add with an unknown outcome is never repeated. Exact
   positions, removals and anything left over belong to the sync.
-- Spotify uses Music Sync's own developer apps and OAuth refresh grants. Never
-  reuse a terminal client or another service's client credentials. Quota is shared
-  across the owning developer account, even with separate apps, so the optional second
-  app (`SPOTIFY_*_2`) lives on another account. Both grants open the same library, for
-  the `default` workspace only. The live lane prefers the first app and the sync the
-  second; a definite refusal (429, or the second app itself not being accepted) moves
-  that one request to the other app, while an unknown outcome never does. Each app has
-  its own gates and daily counts, and work waits only when both are closed for a group.
-  A refused second app (no Premium on its owner, a dead grant) rests for an hour and
-  logs `spotify_second_app_refused`; the first app's own trouble is always reported.
+- Spotify uses its own Music Sync developer app and OAuth refresh grant. Never
+  reuse a terminal client or another service's client credentials. Development
+  Mode quota is shared across the owning developer account, even with separate apps.
 - New flag batches require the workspace’s `flags_task_config` Soma binding.
   Title, project defaults, columns and open statuses stay in the workspace.
   `soma_flags.py` retains per-workspace notification batches in the existing
@@ -105,7 +98,6 @@ runs in tests, locally, or on any future platform.
   any other 429 closes the shared gate, `music-sync/capture-spotify-gate.json.gz`. Every
   client comes from `spotify_client.connect`, which refuses a request behind a closed
   gate and counts the rest under `music-sync/spotify-usage/<day>/<live|sync>.json.gz`.
-  The second app's objects are `spotify-gates/app-2/<group>` and `<live|sync>-app-2`.
   Sync reads stop at `sync_daily_requests` per UTC day. A shorter cooldown never
   replaces a later one: gates are extended with R2 ETag conditional writes; definite
   conflicts re-read before retrying. A sync that meets a closed gate returns its

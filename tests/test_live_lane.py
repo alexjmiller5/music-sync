@@ -7,10 +7,10 @@ from datetime import datetime, timedelta, timezone
 import httpx
 import pytest
 
-from core import archive, capture_clients, curation, lane, quota, run, sorting, spotify_cache
+from core import archive, curation, lane, quota, run, sorting, spotify_cache
 from core.hub import HubError
 from core.model import Mirror, Playlist
-from core.spotify_client import SpotifyAuthError, SpotifyClient, connect
+from core.spotify_client import SpotifyClient, connect
 from tests.test_release_regressions import archive_store as archive_store
 from tests.test_capture import INBOX, FakeSpotify, ScopedHub, track
 
@@ -375,148 +375,6 @@ def test_background_reads_stop_at_their_daily_budget(settings):
 def test_connect_gives_only_the_sync_a_budget(settings):
     assert connect(settings).quota._budget is None
     assert connect(settings, role="sync").quota._budget == settings.sync_daily_requests
-
-
-# --- two developer apps
-
-
-def two_apps(settings, replies, role="live", token=None):
-    """`replies(app, request)` answers for "1" or "2"; returns (client, sent)."""
-    both = settings.model_copy(
-        update={
-            "spotify_client_id_2": "cid2",
-            "spotify_client_secret_2": "csec2",
-            "spotify_refresh_token_2": "rtok2",
-        }
-    )
-    sent = []
-
-    def handler(request):
-        if request.url.path == "/api/token":
-            app = "2" if b"rtok2" in request.content else "1"
-            return (token and token(app)) or httpx.Response(200, json={"access_token": app})
-        app = request.headers["Authorization"][-1]
-        sent.append((app, request.method))
-        return replies(app, request)
-
-    http = httpx.Client(transport=httpx.MockTransport(handler))
-    return both, connect(both, role=role, http=http), sent
-
-
-def over_quota(wait):
-    return httpx.Response(
-        429, headers={"Retry-After": wait}, json={"error": {"reason": "QUOTA_EXCEEDED"}}
-    )
-
-
-def ok(app, request):
-    return httpx.Response(200, json={"id": app})
-
-
-def test_the_live_lane_prefers_the_first_app_and_the_sync_the_second(settings):
-    _, live, _ = two_apps(settings, ok)
-    _, sync, _ = two_apps(settings, ok, role="sync")
-    assert live.me()["id"] == "1" and sync.me()["id"] == "2"
-    assert connect(settings).spare is None, "one app keeps working alone"
-    other = two_apps(settings, ok)[0].model_copy(update={"workspace": "friend"})
-    assert connect(other).spare is None, "the second grant opens only the default library"
-
-
-def test_a_blocked_request_moves_to_the_other_app(settings):
-    def replies(app, request):
-        return over_quota("43152") if app == "1" else httpx.Response(200, json={"id": app})
-
-    both, client, sent = two_apps(settings, replies)
-    assert client.me()["id"] == "2" and client.me()["id"] == "2"
-    assert [app for app, _ in sent] == ["1", "2", "2"], "the closed app is not asked again"
-    now = datetime.now(timezone.utc)
-    assert quota.retry_at(both, now, ("other",)) is None, "nothing waits while one is open"
-    assert quota.retry_at(settings, now, ("other",)), "the first app's own gate is kept"
-
-
-def test_two_blocked_apps_wait_for_the_sooner_one(settings):
-    both, client, _ = two_apps(
-        settings, lambda app, r: over_quota("43152" if app == "1" else "600")
-    )
-    with pytest.raises(httpx.HTTPStatusError) as stopped:
-        client.me()
-    assert stopped.value.response.headers["Retry-After"] == "600"
-    now = datetime.now(timezone.utc)
-    until = capture_clients.defer_spotify(both, stopped.value, now)
-    assert until == quota.retry_at(both, now, ("other",))
-    assert quota.retry_at(settings, now, ("other",)) > until, "each app keeps its own time"
-
-
-def test_groups_open_on_different_apps_hold_nothing(settings):
-    both, _, _ = two_apps(settings, ok)
-    now = datetime.now(timezone.utc)
-    until = (now + timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%S.000Z")
-    archive.extend_spotify_gate(both, until, quota.gate_key("likes-read"))
-    archive.extend_spotify_gate(both, until, quota.gate_key("search", "2"))
-    assert quota.retry_at(both, now, ("likes-read", "search")) is None
-    archive.extend_spotify_gate(both, until, quota.gate_key("all", "2"))
-    assert quota.retry_at(both, now, ("likes-read", "search")) == until
-
-
-@pytest.mark.parametrize("trouble", ["premium", "grant", "client"])
-def test_a_second_app_spotify_refuses_rests_and_the_first_carries_on(settings, trouble):
-    refusal = {
-        "premium": httpx.Response(403, text="Active premium subscription required"),
-        "grant": httpx.Response(400, json={"error": "invalid_grant"}),
-        "client": httpx.Response(401, json={"error": "invalid_client"}),
-    }[trouble]
-    both, client, sent = two_apps(
-        settings,
-        lambda app, r: refusal if app == "2" else ok(app, r),
-        role="sync",
-        token=lambda app: refusal if app == "2" and trouble != "premium" else None,
-    )
-    assert client.me()["id"] == "1" and client.me()["id"] == "1"
-    assert [app for app, _ in sent].count("2") == (1 if trouble == "premium" else 0)
-    held = quota._read(both, quota.gate_key("all", "2"))["retry_at"]
-    assert quota._parse(held) - datetime.now(timezone.utc) <= quota.REFUSED
-    assert quota.retry_at(both, datetime.now(timezone.utc), quota.SYNC) is None
-
-
-def test_real_errors_and_the_first_apps_trouble_are_not_hidden(settings):
-    for status, text in [(500, "x"), (403, "Forbidden"), (403, "user may not be registered")]:
-        _, client, sent = two_apps(settings, lambda app, r: httpx.Response(status, text=text))
-        with pytest.raises(httpx.HTTPStatusError):
-            client.add_items("P", ["spotify:track:a"])
-        assert sent == [("1", "POST")], "an unknown outcome is never sent again"
-    dead = httpx.Response(400, json={"error": "invalid_grant"})
-    _, client, _ = two_apps(settings, ok, token=lambda app: dead if app == "1" else None)
-    with pytest.raises(SpotifyAuthError):
-        client.me()
-
-
-def test_a_token_limit_holds_only_the_app_that_met_it(settings):
-    slow = httpx.Response(429, headers={"Retry-After": "600"})
-    both, client, _ = two_apps(
-        settings, ok, role="sync", token=lambda app: slow if app == "2" else None
-    )
-    assert client.me()["id"] == "1"
-    now = datetime.now(timezone.utc)
-    assert quota.retry_at(settings, now) is None and quota._read(both, quota.gate_key("all", "2"))
-
-
-@pytest.mark.parametrize("status, text", [(500, "x"), (403, "Forbidden")])
-def test_an_unknown_outcome_on_the_second_app_is_not_sent_again(settings, status, text):
-    _, client, sent = two_apps(
-        settings, lambda app, r: httpx.Response(status, text=text), role="sync"
-    )
-    with pytest.raises(httpx.HTTPStatusError):
-        client.add_items("P", ["spotify:track:a"])
-    assert sent == [("2", "POST")]
-
-
-def test_each_app_counts_its_own_requests(settings):
-    both, sync, _ = two_apps(settings, ok, role="sync")
-    sync.me()
-    day = datetime.now(timezone.utc).date().isoformat()
-    usage = f"music-sync/spotify-usage/{day}/sync"
-    assert quota._read(both, f"{usage}-app-2.json.gz") == {"other": 1}
-    assert quota._read(both, f"{usage}.json.gz") is None
 
 
 # --- reading only what changed
