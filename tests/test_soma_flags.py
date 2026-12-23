@@ -434,3 +434,23 @@ def test_same_day_partial_issue_reopens_after_complete_clear(setup):
     assert "No active issues" in server.rows["adopted"]["body"]
     flags.file(settings, http, [], ["Transient"], "2026-01-01", False)
     assert "Transient" in server.rows["adopted"]["body"]
+
+
+@pytest.mark.parametrize("closed", [False, True])
+def test_uncertain_compact_update_recovers_after_the_task_was_edited(setup, closed):
+    settings, server, http, _ = setup
+    existing(server)
+    server.lose = True
+    with pytest.raises(HubError):
+        flags.file(settings, http, ["Flag A"], [], "2026-01-01", False)
+    # The write never reached the stored row, and the owner edited (or closed) it since.
+    server.rows["adopted"].update(body="Owner note", updated_at="r9", hub_at="h9")
+    if closed:
+        server.rows["adopted"]["state"] = "Canceled"
+    target = flags.file(settings, http, [], ["Read failed"], "2026-01-02", False)
+    body = server.rows[target]["body"]
+    assert body.count("Flag A") == 1 and body.count("Read failed") == 1
+    assert "Owner note" in server.rows["adopted"]["body"]
+    assert (target != "adopted") == closed
+    if closed:
+        assert server.rows["adopted"]["body"] == "Owner note" and len(server.rows) == 2

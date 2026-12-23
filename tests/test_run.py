@@ -235,11 +235,16 @@ def test_metadata_retry_keeps_original_archive_reference_and_observation_time(
     mocker.patch("core.archive.put", side_effect=fail_raw)
     if writes:
         # A resumed run that may still mutate Spotify archives a fresh pull first.
+        like = {"kind": "like", "playlist_id": None, "uris": [], "text": None, "count": 0}
+        held = {**pending, "operations": [like, *pending["operations"]]}
+        objects[run.archive.PENDING_KEY] = held_bytes = gzip.compress(json.dumps(held).encode())
         with pytest.raises(RuntimeError, match="archive offline"):
             run.reconcile(settings, spotify=sp, hub=hub, now=second, writes=writes)
-        assert objects[run.archive.PENDING_KEY] == pending_bytes
+        assert objects[run.archive.PENDING_KEY] == held_bytes
+        objects[run.archive.PENDING_KEY] = pending_bytes
         mocker.patch("core.archive.put", save)
-    # An observation-only resume never touches Spotify, so it needs no new pull.
+        mocker.patch.object(sp, "get_playlists", side_effect=AssertionError("Spotify read"))
+    # Only hub operations remain, so no resume reads or writes Spotify again.
     assert not run.reconcile(settings, spotify=sp, hub=hub, now=second, writes=writes).errors
     assert all(hub.tables["provenance"][r["id"]] == r for r in direct)
     assert json.loads(gzip.decompress(objects[run.archive.PENDING_KEY])) is None

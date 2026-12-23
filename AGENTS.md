@@ -24,7 +24,8 @@ runs in tests, locally, or on any future platform.
   `soma_flags.py` retains per-workspace notification batches in the existing
   project-owned R2 recovery bucket under `music-sync/flag-tasks/`. Conditional
   notes appends merge only after definitive conflicts; unknown write outcomes
-  require retained marker evidence. Never discard an ambiguous batch or replace
+  require retained marker evidence. A compact batch only replaces the active section,
+  so an uncertain one merges again into the current row, or a new task once closed. Never discard an ambiguous batch or replace
   completed/deleted target identities. The serialized worker owns all recovery.
   A changed hub URL (a rename) is adopted only once every retained batch was
   delivered; undelivered batches for another URL stop delivery. Soma tasks show
@@ -126,6 +127,8 @@ runs in tests, locally, or on any future platform.
   operations and preserves the pending batches; resume before taking a new
   baseline. Do not remove retry evidence manually. Capture cannot overtake a
   pending reconcile. An observation import may resume without enabling writes.
+  A resume whose remaining operations are hub-only skips the fresh Spotify pull.
+  The worker's create-only insert batches wait out transient hub failures (D1 overload).
 - Metadata-only replay uses the same pending key with `intent=metadata_replay`.
   Reconcile and capture check pending intent before Spotify setup; replay
   resumes only its own archive key and observation time, through the serialized

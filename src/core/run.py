@@ -93,7 +93,14 @@ def reconcile_run(
         return out
     if pending:
         # Only a resumed run that can still mutate Spotify needs a fresh pre-write pull.
-        if not dry_run and pending["writes"]:
+        if (
+            not dry_run
+            and pending["writes"]
+            and (
+                any(op["kind"] not in {"hub", "hub_insert"} for op in pending["operations"])
+                or any(a["reason"] == playback.REASON for a in pending["planned"])
+            )
+        ):
             live = mirror.pull_live(
                 spotify, settings.spotify_market, me, Mirror({}, {}, {}, [], set()), full=True
             )
@@ -326,7 +333,11 @@ def reconcile_run(
                 deliver_reviews(settings, http, out.review_items, today)
         except Exception as exc:
             # The run's changes are applied; retained batches retry on the next run.
-            log.error("flag_delivery_failed", error_type=type(exc).__name__)
+            log.error(
+                "flag_delivery_failed",
+                error_type=type(exc).__name__,
+                **getattr(exc, "diagnostic", {}),
+            )
             out.errors.append(f"flag delivery failed after the run finished: {type(exc).__name__}")
     if not dry_run and not pending and not out.errors and settings.quick_likes_enabled:
         from core import quick_likes

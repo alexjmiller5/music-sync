@@ -228,7 +228,11 @@ def _from_rows(rows, provenance):
     memberships, deleted = {}, []
     for r in rows["playlist_songs"]:
         m = Membership(
-            r["playlist_id"], r["song_id"], r["spotify_track_id"], r["added_at"], r.get("deleted_at")
+            r["playlist_id"],
+            r["song_id"],
+            r["spotify_track_id"],
+            r["added_at"],
+            r.get("deleted_at"),
         )
         (deleted.append(m) if m.deleted_at else memberships.__setitem__((m.playlist_id, m.isrc), m))
     captures = {

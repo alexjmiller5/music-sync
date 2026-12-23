@@ -264,6 +264,12 @@ def apply(
         # A failed batch may be partially applied. Never consume the detection baseline,
         # continue dependent writes, or clear pending intent on an uncertain outcome.
         out.errors.append(f"{operation}: {e}")
+        log.error(
+            "apply_failed",
+            op=operation,
+            error_type=type(e).__name__,
+            **getattr(e, "diagnostic", {}),
+        )
     return out
 
 

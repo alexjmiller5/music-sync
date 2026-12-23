@@ -72,7 +72,9 @@ def _named_token_ids(client) -> list[str]:
     ids, page = [], 1
     while True:
         body = (
-            client.get(f"/accounts/{account_id(client)}/tokens", params={"per_page": 100, "page": page})
+            client.get(
+                f"/accounts/{account_id(client)}/tokens", params={"per_page": 100, "page": page}
+            )
             .raise_for_status()
             .json()
         )
@@ -95,7 +97,9 @@ def mint_r2_token() -> str:
     buckets = c.get(bucket_route).raise_for_status().json()["result"]["buckets"]
     if not any(bucket["name"] == BUCKET for bucket in buckets):
         c.post(bucket_route, json={"name": BUCKET}).raise_for_status()
-    groups = c.get(f"/accounts/{account}/tokens/permission_groups").raise_for_status().json()["result"]
+    groups = (
+        c.get(f"/accounts/{account}/tokens/permission_groups").raise_for_status().json()["result"]
+    )
     permissions = [
         g
         for g in groups

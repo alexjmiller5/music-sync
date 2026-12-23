@@ -16,6 +16,7 @@ def test_r2_access_key_lookup_is_read_only_paginated_and_unambiguous(matches, ca
     pages = []
 
     monkeypatch.setenv("CLOUDFLARE_ACCOUNT_ID", "account")
+
     def handler(req):
         assert req.method == "GET" and req.url.path == "/accounts/account/tokens"
         page = int(req.url.params["page"])
@@ -45,6 +46,7 @@ def test_r2_mint_creates_owned_bucket_without_revoking_existing_credentials(monk
     calls = []
 
     monkeypatch.setenv("CLOUDFLARE_ACCOUNT_ID", "account")
+
     def handler(req):
         calls.append(req)
         assert req.method != "DELETE"
@@ -85,6 +87,7 @@ def test_r2_mint_creates_owned_bucket_without_revoking_existing_credentials(monk
 
 def test_r2_mint_checks_every_token_page_before_creating(monkeypatch):
     monkeypatch.setenv("CLOUDFLARE_ACCOUNT_ID", "account")
+
     def handler(req):
         assert req.method == "GET" and req.url.path == "/accounts/account/tokens"
         page = int(req.url.params.get("page", 1))

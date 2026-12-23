@@ -227,6 +227,24 @@ def test_worker_clients_opt_into_read_retries():
     assert Hub("https://hub.test", "t").read_retries == ()
 
 
+def test_worker_insert_batches_wait_out_d1_overload(mocker):
+    from core.hub import with_read_retries
+
+    sleep = mocker.patch("core.hub.time.sleep")
+    replies = [
+        httpx.Response(500, text='{"error":"D1_ERROR: D1 DB is overloaded."}'),
+        httpx.Response(200, json={"inserted": [], "existing": ["a"], "rejected": []}),
+        httpx.Response(400, text="bad"),
+    ]
+    transport = httpx.Client(transport=httpx.MockTransport(lambda r: replies.pop(0)))
+    hub = with_read_retries(Hub("https://hub.test", "t", transport))
+    assert hub.insert_rows("provenance", [{"id": "a"}])["existing"] == ["a"]
+    assert [c.args[0] for c in sleep.call_args_list] == [15]
+    with pytest.raises(HubError):
+        hub.insert_rows("provenance", [{"id": "a"}])
+    assert sleep.call_count == 1  # a refusal is not retried
+
+
 def test_insert_stamps_the_writer_clock_the_hub_requires():
     sent = []
 

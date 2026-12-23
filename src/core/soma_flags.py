@@ -105,6 +105,10 @@ def _deliver(record, hub, save):
             return record["target"]
         revision = {key: row[key] for key in ("updated_at", "hub_at")}
         attempt = record.get("attempt")
+        if attempt and record.get("compact") and attempt["revision"] != revision:
+            # A compact batch replaces the one active section, so merging it again into
+            # a newer row (or a new task) can never duplicate an earlier append.
+            attempt = record["attempt"] = None
         if attempt and attempt["revision"] != revision:
             raise HubError("ambiguous prior append: newer row has no retained batch marker")
         if row.get("deleted_at") or row.get(col["status"]) not in binding["open_statuses"]:

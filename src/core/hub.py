@@ -9,6 +9,7 @@ import httpx
 
 PUSH_CHUNK = 500
 READ_RETRY_DELAYS = (2, 5)  # transient hub/D1 failures on idempotent page reads
+INSERT_RETRY_DELAYS = (15, 30, 60)  # create-only inserts; D1 overload uses a 10 s window
 DERIVE_CHUNK = 50
 USER_AGENT = "music-sync/0.1 (+https://github.com/alexjmiller5/music-sync)"
 
@@ -27,8 +28,10 @@ class RevisionConflict(HubError):
 
 
 def with_read_retries(hub):
-    """The serialized worker's clients retry transient failures on idempotent page reads."""
+    """The serialized worker's clients retry transient failures on idempotent requests:
+    page reads and create-only insert batches."""
     hub.read_retries = READ_RETRY_DELAYS
+    hub.insert_retries = INSERT_RETRY_DELAYS
     return hub
 
 
@@ -41,6 +44,7 @@ class Hub:
         self, base_url: str, token: str, http: httpx.Client | None = None, read_retries=()
     ):
         self.read_retries = tuple(read_retries)
+        self.insert_retries = ()
         self.base = base_url.rstrip("/")
         self._http = http or httpx.Client(timeout=120)
         self._headers = {"Authorization": f"Bearer {token}", "User-Agent": USER_AGENT}
@@ -194,7 +198,10 @@ class Hub:
 
     def read(self, route, body):
         """An idempotent read POST (rows/pull, cursor), retried on transient failures."""
-        for delay in (*self.read_retries, None):
+        return self._retrying(route, body, self.read_retries)
+
+    def _retrying(self, route, body, delays):
+        for delay in (*delays, None):
             try:
                 return self._post(route, body)
             except HubError as exc:
@@ -227,8 +234,11 @@ class Hub:
         ids = [row["id"] for row in rows]
         if len(set(ids)) != len(ids) or any(set(row) != set(rows[0]) for row in rows):
             raise HubError("insert rows require unique IDs and identical columns")
-        receipt = self._post(
-            "/v1/rows/insert", {"table": table, "columns": sorted(rows[0]), "rows": rows}
+        # An insert whose response was lost reports its rows as existing on the retry.
+        receipt = self._retrying(
+            "/v1/rows/insert",
+            {"table": table, "columns": sorted(rows[0]), "rows": rows},
+            self.insert_retries,
         )
         if not all(
             isinstance(receipt.get(key), list) for key in ("inserted", "existing", "rejected")
