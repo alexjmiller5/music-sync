@@ -127,7 +127,8 @@ runs in tests, locally, or on any future platform.
   operations and preserves the pending batches; resume before taking a new
   baseline. Do not remove retry evidence manually. Capture cannot overtake a
   pending reconcile. An observation import may resume without enabling writes.
-  A resume whose remaining operations are hub-only skips the fresh Spotify pull.
+  A resume whose remaining operations are hub-only sends nothing to Spotify
+  and runs during a Spotify cooldown.
   The worker's create-only insert batches wait out transient hub failures (D1 overload).
 - Metadata-only replay uses the same pending key with `intent=metadata_replay`.
   Reconcile and capture check pending intent before Spotify setup; replay

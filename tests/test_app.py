@@ -1272,11 +1272,22 @@ def test_reconcile_reports_and_retains_spotify_cooldown_without_repeating_reques
         == out["retry_at"]
     )
 
+    # During the cooldown only a recovery that sends nothing to Spotify may resume.
+    monkeypatch.setattr(run, "reconcile", lambda *a, **k: calls.append(k) or run.actions.RunLog())
+    for kind, resumed in (("like", 0), ("hub_insert", 1)):
+        pending = {"writes": True, "planned": [], "operations": [{"kind": kind}]}
+        objects[archive.pending_key(settings)] = gzip.compress(json.dumps(pending).encode())
+        app.worker.get_raw_f()("reconcile", {"dry_run": True})
+        app.worker.get_raw_f()("reconcile", {})
+        assert len(calls) == 1 + resumed
+    del objects[archive.pending_key(settings)]
+    monkeypatch.setattr(run, "reconcile", limited)
+
     objects[capture_clients.SPOTIFY_GATE_KEY] = gzip.compress(
         json.dumps({"retry_at": "2000-01-01T00:00:00+00:00"}).encode()
     )
     app.worker.get_raw_f()("reconcile", {})
-    assert len(calls) == 2
+    assert len(calls) == 3
 
 
 def test_reconcile_dry_run_reports_spotify_cooldown_without_saving_or_filing(settings, monkeypatch):

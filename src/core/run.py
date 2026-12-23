@@ -18,6 +18,16 @@ from core.spotify_client import SpotifyAuthError, SpotifyClient
 log = structlog.get_logger()
 
 
+def hub_only(pending: dict | None) -> bool:
+    """A retained reconcile whose resume sends nothing to Spotify, not even a read."""
+    return (
+        bool(pending)
+        and not pending.get("intent")
+        and all(op["kind"] in {"hub", "hub_insert"} for op in pending["operations"])
+        and not any(a["reason"] == playback.REASON for a in pending["planned"])
+    )
+
+
 def reconcile_run(
     settings: Settings,
     dry_run: bool = False,
@@ -82,7 +92,7 @@ def reconcile_run(
     if not dry_run:
         metadata.require_observed_contract(hub)
     try:
-        me = None if observation_key else spotify.me()["id"]
+        me = None if observation_key or hub_only(pending) else spotify.me()["id"]
     except SpotifyAuthError as e:
         out = actions.RunLog(
             dry_run=dry_run,
@@ -93,14 +103,7 @@ def reconcile_run(
         return out
     if pending:
         # Only a resumed run that can still mutate Spotify needs a fresh pre-write pull.
-        if (
-            not dry_run
-            and pending["writes"]
-            and (
-                any(op["kind"] not in {"hub", "hub_insert"} for op in pending["operations"])
-                or any(a["reason"] == playback.REASON for a in pending["planned"])
-            )
-        ):
+        if pending["writes"] and not hub_only(pending):
             live = mirror.pull_live(
                 spotify, settings.spotify_market, me, Mirror({}, {}, {}, [], set()), full=True
             )

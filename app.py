@@ -37,7 +37,8 @@ def _run(dry_run: bool, workspace: str = "default") -> dict:
         return {"skipped": True}
     try:
         retry_at = capture_clients.spotify_retry_at(settings, datetime.now(timezone.utc))
-        if retry_at:
+        # Hub-only recovery sends nothing to Spotify, so a cooldown never holds it.
+        if retry_at and (dry_run or not run.hub_only(_pending(settings))):
             return {
                 "errors": [f"Spotify rate limited; retry not before {retry_at}"],
                 "retry_at": retry_at,
