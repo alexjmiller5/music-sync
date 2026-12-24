@@ -146,7 +146,12 @@ def projections(settings, rows, known=None):
         if key not in known:
             raw = archive.get(settings, key)
             if raw is None:
-                raise ValueError(f"recognition original missing: {key}")
+                # One lost original must not block every later delivery of the song:
+                # count the events that can be read and report the one that cannot.
+                import structlog
+
+                structlog.get_logger().warning("recognition_original_missing", key=key)
+                continue
             known[key] = json.loads(gzip.decompress(raw))["event"]
         by_song.setdefault(row["to_ref"], []).append(known[key])
     return [project(isrc, events) for isrc, events in sorted(by_song.items())]

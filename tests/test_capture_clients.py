@@ -79,6 +79,7 @@ def test_accept_stores_the_capture_and_queues_it_without_touching_spotify(settin
         "retry_at": None,
         "reason": None,
         "task_id": None,
+        "replacement": None,
     }
     state = receipt(objects)
     assert state["payload"] == PAYLOAD and state["status"] == "queued"
@@ -891,3 +892,103 @@ def test_shazam_like_uses_authoritative_save_time_for_catalog(settings, monkeypa
     assert capture_clients.save_shazam_like(settings, uri, "USAAA2600001", attempted=True)
     assert sent == [("songs", [{"id": "USAAA2600001", "liked": 1, "liked_at": actual}])]
     assert not capture_clients.save_shazam_like(settings, uri, "USAAA2600002", attempted=True)
+
+
+PICK = {
+    "id": "pick",
+    "name": "Song (Live)",
+    "artists": [{"name": "Artist"}, {"name": "Guest"}],
+    "external_ids": {"isrc": "USAAA2600002"},
+}
+
+
+class PickTasks(Tasks):
+    pick = None
+
+    def resolved(self, client_id, state):
+        return self.pick
+
+    def unavailable(self, client_id, state):
+        pass
+
+
+def pick_step(settings, tasks, refuse=False):
+    def step(client_id, payload, received_at):
+        return capture_clients.deliver(
+            settings,
+            client_id,
+            payload,
+            lambda p: PICK if tasks.pick and not refuse else None,
+            lambda p, selected, record: {"ok": True, "isrc": selected["external_ids"]["isrc"]},
+        )
+
+    return step
+
+
+def test_a_capture_added_from_a_picked_version_reports_the_replacement(settings, objects):
+    capture_clients.accept(settings, "client-id", PAYLOAD, NOW)
+    tasks = PickTasks()
+    capture_clients.drain(settings, pick_step(settings, tasks), NOW, tasks=tasks)
+    assert capture_clients.status(settings, "client-id", CAPTURE_ID)["replacement"] is None
+    tasks.pick = "USAAA2600002"
+    capture_clients.drain(settings, pick_step(settings, tasks), NOW, tasks=tasks)
+    view = capture_clients.status(settings, "client-id", CAPTURE_ID)
+    assert view["status"] == "added"
+    assert view["replacement"] == {"title": "Song (Live)", "artist": "Artist, Guest"}
+
+
+def test_an_ordinary_later_match_is_not_a_replacement(settings, objects):
+    capture_clients.accept(settings, "client-id", PAYLOAD, NOW)
+    tasks, found = Tasks(), []
+
+    def step(client_id, payload, received_at):
+        return capture_clients.deliver(
+            settings,
+            client_id,
+            payload,
+            lambda p: PICK if found else None,
+            lambda p, selected, record: {"ok": True, "isrc": "USAAA2600002"},
+        )
+
+    capture_clients.drain(settings, step, NOW, tasks=tasks)
+    found.append(1)
+    capture_clients.drain(settings, step, NOW.replace(year=2027), tasks=tasks)
+    view = capture_clients.status(settings, "client-id", CAPTURE_ID)
+    assert view["status"] == "added" and view["replacement"] is None
+
+
+def exhaust(settings, tasks):
+    from datetime import timedelta
+
+    capture_clients.accept(settings, "client-id", PAYLOAD, NOW)
+    for day in range(7):
+        capture_clients.drain(
+            settings, pick_step(settings, tasks), NOW + timedelta(days=day), tasks=tasks
+        )
+    return NOW + timedelta(days=30)
+
+
+def test_a_version_picked_after_the_search_was_given_up_is_still_delivered(settings, objects):
+    tasks = PickTasks()
+    later = exhaust(settings, tasks)
+    assert queued(objects) == [] and receipt(objects)["reason"] == "unavailable"
+    assert capture_clients.requeue_picked(settings, {"another-capture": "X"}) == 0
+    assert queued(objects) == []
+    tasks.pick = "USAAA2600002"
+    assert capture_clients.requeue_picked(settings, {CAPTURE_ID: tasks.pick}) == 1
+    capture_clients.drain(settings, pick_step(settings, tasks), later, tasks=tasks)
+    view = capture_clients.status(settings, "client-id", CAPTURE_ID)
+    assert view["status"] == "added" and view["replacement"]["title"] == "Song (Live)"
+    assert queued(objects) == []
+    assert capture_clients.requeue_picked(settings, {CAPTURE_ID: tasks.pick}) == 0
+
+
+def test_a_late_pick_spotify_refuses_is_tried_once(settings, objects):
+    tasks = PickTasks()
+    later = exhaust(settings, tasks)
+    tasks.pick = "USAAA2600009"
+    assert capture_clients.requeue_picked(settings, {CAPTURE_ID: tasks.pick}) == 1
+    capture_clients.drain(settings, pick_step(settings, tasks, refuse=True), later, tasks=tasks)
+    assert queued(objects) == [] and receipt(objects)["reason"] == "unavailable"
+    assert capture_clients.requeue_picked(settings, {CAPTURE_ID: tasks.pick}) == 0
+    assert capture_clients.requeue_picked(settings, {CAPTURE_ID: "USAAA2600010"}) == 1

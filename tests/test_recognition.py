@@ -167,3 +167,14 @@ def test_song_projection_excludes_other_target_kinds_with_the_same_id(settings, 
     ]
     objects["other"] = gzip.compress(json.dumps({"event": event}).encode())
     assert recognition.song_projection(settings, hub, "I", edge, event)["shazam_count"] == 1
+
+
+def test_an_event_whose_original_is_missing_is_skipped_not_fatal(settings, objects):
+    sp, hub = FakeSpotify([track("t", "Song", "Artist")]), StoringHub(INBOX)
+    payload = {"capture_id": "one", "title": "Song", "artist": "Artist"}
+    capture.capture(payload, sp, hub, settings, NOW, client_id="phone")
+    isrc = songs_pushed(hub)[-1]["id"]
+    orphan = recognition._edge("raw/spotify-capture/events/gone.json.gz", isrc, "x", "gone")
+    hub.tables["provenance"].append({**orphan, "detail": json.dumps(orphan["detail"])})
+    capture.capture(payload, sp, hub, settings, NOW, client_id="phone")  # the delivery retry
+    assert songs_pushed(hub)[-1]["shazam_count"] == 1

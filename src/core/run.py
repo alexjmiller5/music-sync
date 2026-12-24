@@ -9,8 +9,8 @@ from datetime import datetime, timezone
 import httpx
 import structlog
 
-from core import actions, archive, curation, flags, history, lane, mirror, metadata
-from core import outbox, playback, quota, spotify_cache
+from core import actions, archive, capture_clients, curation, flags, history, lane, mirror
+from core import metadata, outbox, playback, quota, spotify_cache
 from core import reconcile as reconcile_mod
 from core.config import PlaybackPreference, Settings
 from core.hub import Hub, with_read_retries
@@ -36,6 +36,16 @@ def _unchanged(action: Action, m: Mirror) -> bool:
         and row.keys() <= UPKEEP
         and all(row.get(k) == getattr(known, k) for k in ("name", "description", "snapshot_id"))
     )
+
+
+def requeue_picked(settings: Settings, m: Mirror) -> None:
+    """A version picked after its capture's search was given up is still delivered."""
+    try:
+        picks = {s.resolves_capture: isrc for isrc, s in m.songs.items() if s.resolves_capture}
+        if count := capture_clients.requeue_picked(settings, picks):
+            log.info("picked_captures_requeued", count=count)
+    except Exception as exc:  # never worth failing a sync for
+        log.error("picked_requeue_failed", error_type=type(exc).__name__)
 
 
 def hub_only(pending: dict | None) -> bool:
@@ -139,6 +149,8 @@ def reconcile_run(
             cache=cache,
             checkpoint=None if dry_run else lambda: mirror.save_cache(settings, cache),
         )
+        if not dry_run and writes:
+            requeue_picked(settings, m)
         retained = archive.get(settings, curation.state_key(settings.workspace))
         previous = json.loads(gzip.decompress(retained)) if retained else None
         orders = dict((previous or {}).get("smart_orders", {}))

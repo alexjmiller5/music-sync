@@ -187,6 +187,7 @@ def test_capture_is_accepted_at_once_and_delivered_by_the_drain(capture_api, mon
         "retry_at": None,
         "reason": None,
         "task_id": None,
+        "replacement": None,
     }
     assert response.status_code == 202 and response.json() == {"ok": True, **queued}
     assert len(post.spawned) == 1, "accepting starts a drain"

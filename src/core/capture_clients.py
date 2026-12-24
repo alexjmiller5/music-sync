@@ -270,7 +270,12 @@ def deliver(
                 intent["state"] = "disabled"
             _save(settings, key, state)
         outcome = "added"
-        state.pop("selected_track", None)
+        track = state.pop("selected_track", None) or {}
+        # What was actually added, for a client that shows a picked replacement.
+        state["added_track"] = {
+            "title": track.get("name"),
+            "artist": ", ".join(a.get("name") or "" for a in track.get("artists") or []),
+        }
         _save(settings, key, {**state, "isrc": isrc, "spotify_outcome": "added"})
         return {
             "ok": True,
@@ -345,7 +350,33 @@ def view(state: dict) -> dict:
         "retry_at": None if status == "added" else state.get("retry_at"),
         "reason": state.get("reason"),
         "task_id": state.get("task_id"),
+        # The version someone picked when Spotify had no exact match, once it is added.
+        "replacement": state.get("added_track")
+        if status == "added" and state.get("picked")
+        else None,
     }
+
+
+def requeue_picked(settings: Settings, picks: dict[str, str]) -> int:
+    """Queue given-up captures a version has since been picked for (`picks`: capture ID
+    -> the pick's ISRC, from the songs rows naming a capture); each pick once."""
+    # shortcut: lists every receipt per call; index by capture ID if receipts reach tens of thousands.
+    count = 0
+    for key in archive.keys(settings, RECEIPTS_PREFIX + "/") if picks else []:
+        client_id, name = key[len(RECEIPTS_PREFIX) + 1 :].split("/", 1)
+        capture_id = name.removesuffix(".json.gz")
+        pick = picks.get(capture_id)
+        state = _load(settings, key) if pick else None
+        if (
+            state
+            and "payload" in state
+            and "isrc" not in state
+            and state.get("reason") == "unavailable"
+            and state.get("pick_checked") != pick
+        ):
+            archive.put(settings, _queue_key(client_id, capture_id), gzip.compress(b"{}"))
+            count += 1
+    return count
 
 
 def accept(settings: Settings, client_id: str, payload: dict, now: datetime) -> dict:
@@ -529,7 +560,8 @@ def _drain_one(
         or len(state.get("no_match_checks", [])) >= NO_MATCH_LIMIT
     ):
         resolved = getattr(tasks, "resolved", None)
-        if not (resolved and resolved(client_id, state)):
+        early_pick = resolved and resolved(client_id, state)
+        if not early_pick:
             return retire()
 
     try:
@@ -579,6 +611,15 @@ def _drain_one(
         record(status="added", retry_at=None, reason=None)
         summary["added"] += 1
         latest = _load(settings, key)
+        resolved = getattr(tasks, "resolved", None)
+        # Only a capture Spotify once had no match for can have been given a pick.
+        if resolved and (latest.get("no_match_checks") or latest.get("pick_checked")):
+            try:
+                if resolved(client_id, latest) == latest.get("isrc"):
+                    record(status="added", picked=True)
+                    latest = _load(settings, key)
+            except Exception as exc:  # the label is not worth holding a delivery for
+                _log_task_failure("resolved", exc)
         if tasks is not None and _task_open(latest):
             try:
                 tasks.close(client_id, latest)
@@ -594,6 +635,8 @@ def _drain_one(
     if result.get("reason") == "no_match" and early_pick:
         # A refused pick is not one of the daily checks: keep the daily timer.
         record(status="not_added", reason="no_match", pick_checked=early_pick)
+        if len(state.get("no_match_checks", [])) >= NO_MATCH_LIMIT:
+            return retire()
         return False
     if result.get("reason") == "no_match":
         checks = [*state.get("no_match_checks", []), _iso(now)]

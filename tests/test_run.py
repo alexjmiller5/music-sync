@@ -463,3 +463,17 @@ def test_playback_preference_from_workspace_to_spotify_and_recovery(settings, mo
     assert pulls.call_args.kwargs["smart_orders"] == {}
     assert catalog.captures == captures
     assert all(catalog.songs[isrc].liked for isrc in (source, preferred))
+
+
+def test_songs_naming_a_capture_requeue_it_and_a_failure_never_stops_the_sync(settings, mocker):
+    from core.model import Song
+
+    def song(capture):
+        return Song("I", 0, None, "2026-01-01", resolves_capture=capture)
+
+    m = Mirror({"USAAA2600002": song("cap-1"), "USAAA2600003": song(None)}, {}, {}, [], set())
+    requeue = mocker.patch("core.run.capture_clients.requeue_picked", return_value=1)
+    run.requeue_picked(settings, m)
+    requeue.assert_called_once_with(settings, {"cap-1": "USAAA2600002"})
+    requeue.side_effect = RuntimeError("storage down")
+    run.requeue_picked(settings, m)

@@ -363,9 +363,15 @@ runs in tests, locally, or on any future platform.
   makes the drain (promptly, not at the daily recheck) deliver that capture with
   that recording (`capture.picked_song`, refused unless the Spotify track's ISRC
   equals the row id), recording the Shazam at its listening time, and closing the
-  task with a "version picked" note.
+  task with a "version picked" note. The capture's status then carries
+  `replacement: {title, artist}` (`picked` on the receipt, set by the drain when the
+  added ISRC is the pick's), which Cochlea shows. Each sync also calls
+  `capture_clients.requeue_picked` with the songs rows naming a capture, so a version
+  picked after the seven checks were used up is delivered too (each pick tried once,
+  `pick_checked`).
 - Recognition events (captures and imported history) each have a retained
-  original and one create-only provenance row. The songs Shazam summary
+  original and one create-only provenance row. An edge whose original is missing is
+  skipped and logged (`recognition_original_missing`), never fatal to a delivery. The songs Shazam summary
   (`shazamed`, `shazam_count`, `shazam_first_at`, `shazam_last_at`,
   `shazam_dates_estimated`) is recomputed from those originals, so a retried
   capture never counts twice. Exact times come only from `recognized_at`;

@@ -253,7 +253,11 @@ daily, `retry_at` is the next check) or `rejected` (the client was revoked befor
 delivery). A `no_match` also files one "Reconcile capture: TITLE - ARTIST" task in
 Soma (no reminder; its notes carry the Shazam URL, Apple Music ID, ISRC, capture time
 and the Spotify searches tried) and `task_id` reports it; a later check that adds the
-song appends a note and completes the task unless its owner already closed it. Repeating the same client, capture UUID and payload never queues it
+song appends a note and completes the task unless its owner already closed it. When the
+song added is a version someone picked for the capture (a songs row whose
+`resolves_capture` is the capture ID), the status also carries
+`"replacement": {"title": "...", "artist": "..."}`, otherwise `null`; a pick made after
+the daily checks ran out is delivered by the next sync. Repeating the same client, capture UUID and payload never queues it
 twice: it answers `202` while queued (with `Retry-After` when a retry time is
 known), the delivered receipt
 `{"ok":true,"capture_id":"...","isrc":"USAAA2600001","spotify_outcome":"added"}`
