@@ -165,6 +165,8 @@ def test_new_like_checkpoint_restarts_without_readding(settings, store):
     original = hub.push
 
     def fail(table, rows):
+        if table != "playlist_songs":  # the song and its like are saved before the add
+            return original(table, rows)
         raise HubError("maintenance unavailable")
 
     hub.push = fail
@@ -358,7 +360,9 @@ def test_song_patch_does_not_hide_unfinished_membership_and_provenance(settings,
     with pytest.raises(HubError):
         quick_likes.run(settings, spotify=sp, hub=hub, now=NOW)
     assert quick_likes.run(settings, spotify=sp, hub=hub, now=NOW)["completed"] == 1
-    event = next(r for r in hub.tables["provenance"] if r["id"].startswith("spotify-like:"))
+    event = next(
+        r for r in [*hub.tables["provenance"], *hub.inserted] if r["id"].startswith("spotify-like:")
+    )
     assert (event["from_kind"], event["from_ref"]) == ("like", "liked")
     assert event["detail"]["source_archive"].startswith("raw/spotify-pull/quick-likes/")
     assert event["detail"]["source_locator"] == "/page/items/0"

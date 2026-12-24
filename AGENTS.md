@@ -26,6 +26,11 @@ runs in tests, locally, or on any future platform.
   same rules and adds it on top of every match. A rule that needs a genre or year waits
   for the lookup, with backoff. An add with an unknown outcome is never repeated. Exact
   positions, removals and anything left over belong to the sync.
+- **Soma first** (`core/capture.py`): a delivery saves the song, its Shazam or like and
+  their provenance before it asks Spotify for anything, so a Spotify failure loses no
+  fact and the next sync can place the song. The membership row follows the confirmed
+  add. An origin edge for a song the catalog already holds is create-only, so a retry or
+  a repeat Shazam never rewrites `created_row`.
 - **Two routes to Spotify**, one interface (`spotify_client.connect`). The owner's
   workspace reads and writes through the web player's private endpoints with its own
   browser session (`core/web_client.py`, `core/web_session.py`, ported from

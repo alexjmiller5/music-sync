@@ -126,7 +126,7 @@ class FakeHub(HubReads):
             "playlist_songs": list(memberships),
             "provenance": [],
         }
-        self.pushed = []
+        self.pushed, self.inserted = [], []
 
     def pull(self, table, columns, since="", where=None):
         rows = self.tables[table]
@@ -134,6 +134,7 @@ class FakeHub(HubReads):
         return [{c: r.get(c) for c in columns} for r in rows]
 
     def insert_rows(self, table, rows):
+        self.inserted.extend(rows)
         return {"inserted": [r["id"] for r in rows], "existing": [], "rejected": []}
 
     def push(self, table, rows):
@@ -410,7 +411,7 @@ def test_capture_first_write_keeps_resolved_and_expiring_metadata(
     direct = [r for r in edges if r["rel"] == "evidence_of"]
     assert direct and all(r["from_ref"] == source for r in direct)
     assert all(r["detail"]["observed_at"] == "2026-09-08T12:00:00.000Z" for r in direct)
-    origin = next(r for r in edges if r["from_kind"] == "shazam")
+    origin = next(r for r in [*edges, *hub.inserted] if r["from_kind"] == "shazam")
     assert origin["rel"] == "imported_from" and origin["detail"]["created_row"] == int(not known)
 
 
@@ -831,3 +832,41 @@ def test_new_queued_capture_requests_like_only_when_playable(settings, playable,
         ("unknown", None),
         ("added", "spotify:track:only" if expects_intent else None),
     ]
+
+
+def test_capture_saves_the_song_in_soma_before_adding_it_to_spotify(settings):
+    """Soma holds the facts: a song and its Shazam are kept even when Spotify fails."""
+    order = []
+    sp, hub = FakeSpotify([track("1", "Money Trees", "Kendrick Lamar")]), FakeHub(INBOX)
+    push, insert = hub.push, hub.insert_rows
+    hub.push = lambda table, rows: (order.append(table), push(table, rows))[1]
+    hub.insert_rows = lambda table, rows: (order.append(table), insert(table, rows))[1]
+
+    def refuse(pid, uris, position=None):
+        order.append("spotify add")
+        raise RuntimeError("Spotify is down")
+
+    sp.add_items = refuse
+    payload = {"title": "Money Trees", "artist": "Kendrick Lamar", "apple_music_id": "12"}
+    with pytest.raises(RuntimeError):
+        capture.capture(dict(payload), sp, hub, settings, NOW)
+
+    assert order.index("songs") < order.index("spotify add")
+    assert order.index("provenance") < order.index("spotify add")
+    assert "playlist_songs" not in order  # Spotify never confirmed the playlist
+    tables = dict(hub.pushed)
+    assert tables["songs"][0]["id"] == "USUM71703861"
+    assert tables["provenance"][0]["detail"]["created_row"] == 1
+
+
+def test_capture_retry_keeps_the_record_of_who_created_the_song(settings):
+    known = {"id": "USUM71703861", "liked": 0, "spotify_ids": ["1"], "first_seen": "2026-09-08"}
+    sp = FakeSpotify([track("1", "Money Trees", "Kendrick Lamar")])
+    hub = FakeHub(INBOX, songs=[known])
+    payload = {"title": "Money Trees", "artist": "Kendrick Lamar", "apple_music_id": "12"}
+    capture.capture(payload, sp, hub, settings, NOW)
+
+    pushed = [r for table, rows in hub.pushed if table == "provenance" for r in rows]
+    assert not any(r["id"] == "shazam:12:USUM71703861" for r in pushed)  # never overwritten
+    edge = next(r for r in hub.inserted if r["id"] == "shazam:12:USUM71703861")
+    assert edge["detail"]["created_row"] == 0

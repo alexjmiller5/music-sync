@@ -1028,8 +1028,8 @@ def test_direct_imports_keep_hub_timestamp_fallback(settings, archive_store, flo
         assert store.tables["playlist_songs"][f"P:{A}"]["deleted_at"] is not None
         assert [body["table"] for body in received] == [
             "songs",
-            "playlist_songs",
             "provenance",
+            "playlist_songs",
             "playlist_songs",
         ]
 

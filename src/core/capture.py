@@ -295,7 +295,7 @@ def capture(
             known
             and known.liked_at
             and new_songs.at(known.liked_at) >= new_songs.at(liked_at)
-            and (not own_like or own_like.get("outcome") not in {"unknown", "added"})
+            and (not own_like or own_like.get("outcome") not in {"not_added", "unknown", "added"})
         ):
             return {"ok": True, "isrc": isrc, "skipped": "already_observed"}
         if curated_at.get(isrc) and new_songs.at(curated_at[isrc]) <= new_songs.at(liked_at):
@@ -313,17 +313,11 @@ def capture(
         ),
         key=new_songs.at,
     )
-    if existing is None:
-        if lane.announce(settings, inbox.id) is None:
-            return {"ok": False, "message": "Pending recovery; a sync just started", "isrc": None}
-        if record_outcome:
-            record_outcome("unknown")  # durable before the request can reach Spotify
-        position = sum(
-            1 for it in observed_items if it.isrc and new_songs.at(came(it)) > new_songs.at(heard)
-        )
-        spotify.add_items(inbox.id, [tr["uri"]], position=position)
-    if record_outcome:
-        record_outcome("added", **like_uri)  # acknowledgement or observed inbox membership
+    # Soma holds the facts: the song and its Shazam are saved before Spotify is asked
+    # for anything, so a Spotify failure loses neither. Playlist membership follows the add.
+    if liked_at and record_outcome and prior == "not_added":
+        # Marks this like as begun, so a retry is not mistaken for one the sync observed.
+        record_outcome("not_added")
     created = isrc not in m.songs
     song_rows = []
     for a in observations:
@@ -354,6 +348,48 @@ def capture(
         hub.push("songs", song_rows)
     if event_edge is not None:
         hub.insert_rows("provenance", [event_edge])
+    ref = str(payload.get("apple_music_id") or isrc)
+    edge = {
+        "id": f"spotify-like:{payload['capture_id']}:{isrc}"
+        if liked_at
+        else f"shazam:{ref}:{isrc}",
+        "from_kind": "like" if liked_at else "shazam",
+        "from_ref": "liked" if liked_at else ref,
+        "to_kind": "songs",
+        "to_ref": isrc,
+        "rel": "imported_from",
+        "asserted_by": "music-sync",
+        "detail": {
+            "created_row": 1 if created else 0,
+            **(
+                {
+                    "liked_at": liked_at,
+                    "source_archive": like_source_ref or source_ref,
+                    "source_locator": like_locator,
+                    "capture_archive": source_ref,
+                }
+                if liked_at
+                else {"shazam_url": payload.get("shazam_url")}
+            ),
+        },
+    }
+    if created:
+        hub.push("provenance", [edge, *(a.row for a in observations if a.kind == "edge")])
+    else:
+        # A retry or a repeat Shazam never rewrites who brought the song into the catalog.
+        hub.insert_rows("provenance", [edge])
+        hub.push("provenance", [a.row for a in observations if a.kind == "edge"])
+    if existing is None:
+        if lane.announce(settings, inbox.id) is None:
+            return {"ok": False, "message": "Pending recovery; a sync just started", "isrc": None}
+        if record_outcome:
+            record_outcome("unknown")  # durable before the request can reach Spotify
+        position = sum(
+            1 for it in observed_items if it.isrc and new_songs.at(came(it)) > new_songs.at(heard)
+        )
+        spotify.add_items(inbox.id, [tr["uri"]], position=position)
+    if record_outcome:
+        record_outcome("added", **like_uri)  # acknowledgement or observed inbox membership
     if len(matches) < 2:
         hub.push(
             "playlist_songs",
@@ -368,37 +404,6 @@ def capture(
                 },
             ],
         )
-    ref = str(payload.get("apple_music_id") or isrc)
-    hub.push(
-        "provenance",
-        [
-            {
-                "id": f"spotify-like:{payload['capture_id']}:{isrc}"
-                if liked_at
-                else f"shazam:{ref}:{isrc}",
-                "from_kind": "like" if liked_at else "shazam",
-                "from_ref": "liked" if liked_at else ref,
-                "to_kind": "songs",
-                "to_ref": isrc,
-                "rel": "imported_from",
-                "asserted_by": "music-sync",
-                "detail": {
-                    "created_row": 1 if created else 0,
-                    **(
-                        {
-                            "liked_at": liked_at,
-                            "source_archive": like_source_ref or source_ref,
-                            "source_locator": like_locator,
-                            "capture_archive": source_ref,
-                        }
-                        if liked_at
-                        else {"shazam_url": payload.get("shazam_url")}
-                    ),
-                },
-            },
-            *(a.row for a in observations if a.kind == "edge"),
-        ],
-    )
     sorting.enqueue(settings, isrc, tr)
     if use_cache:
         mirror_mod.save_cache(settings, cache)

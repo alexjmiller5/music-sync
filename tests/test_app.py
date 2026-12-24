@@ -507,7 +507,9 @@ def test_capture_status_tracks_spotify_effect_even_when_catalog_fails(
         spotify.add_items = add_then_timeout
     elif failure == "after_add":
 
-        def broken_push(*args):
+        def broken_push(table, rows):
+            if table != "playlist_songs":  # the song itself was saved before the add
+                return {"upserted": len(rows), "rejected": []}
             raise RuntimeError("catalog unavailable")
 
         catalog.push = broken_push
@@ -661,7 +663,9 @@ def test_catalog_rate_limit_after_the_add_keeps_added_and_waits_its_retry_after(
     spotify = FakeSpotify([track("track", "Song", "Artist")])
     catalog = FakeHub(INBOX)
 
-    def push(*args):
+    def push(table, rows):
+        if table != "playlist_songs":  # the song itself was saved before the add
+            return {"upserted": len(rows), "rejected": []}
         response = httpx.Response(
             429, headers={"Retry-After": "600"}, request=httpx.Request("POST", "https://hub.test")
         )
