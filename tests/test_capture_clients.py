@@ -597,6 +597,34 @@ def test_a_capture_someone_picked_a_version_for_is_checked_now_not_tomorrow(sett
     assert capture_clients.status(settings, "client-id", CAPTURE_ID)["status"] == "added"
 
 
+def test_a_pick_that_does_not_match_is_tried_once_not_every_drain(settings, objects):
+    from datetime import timedelta
+
+    capture_clients.accept(settings, "client-id", PAYLOAD, NOW)
+    pick = None
+
+    class Picking(Tasks):
+        def resolved(self, client_id, state):
+            return pick
+
+    calls = []
+
+    def step(*args):
+        calls.append(1)
+        return {"ok": False, "reason": "no_match"}
+
+    capture_clients.drain(settings, step, NOW, tasks=Picking())
+    pick = "USAAA2600009"  # a pick Spotify refuses (another ISRC)
+    for minute in range(1, 20):
+        capture_clients.drain(settings, step, NOW + timedelta(minutes=minute), tasks=Picking())
+    assert calls == [1, 1], "a refused pick is rechecked once, then waits for the daily check"
+    state = receipt(objects)
+    assert len(state["no_match_checks"]) == 1 and state["reason"] == "no_match"
+    pick = "USAAA2600010"  # a new pick is tried at once
+    capture_clients.drain(settings, step, NOW + timedelta(minutes=30), tasks=Picking())
+    assert calls == [1, 1, 1]
+
+
 def test_unavailable_capture_stops_after_seven_daily_checks_without_losing_metadata(
     settings, objects
 ):

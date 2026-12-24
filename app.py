@@ -335,19 +335,20 @@ class _CaptureTasks:
                 date.today().isoformat(),
             )
 
-    def resolved(self, client_id: str, state: dict) -> bool:
-        """Someone picked a Spotify version for this capture (a songs row names it).
-        Only hastens the recheck and words the closing note: a failed lookup is False."""
+    def resolved(self, client_id: str, state: dict) -> str | None:
+        """The ISRC of the version someone picked for this capture (a songs row names it).
+        Only hastens the recheck and words the closing note: a failed lookup is None."""
         from core import capture as cap
 
         try:
             payload = state.get("payload") or {}
-            return cap.picked_song(payload, self._settings(client_id)) is not None
+            row = cap.picked_song(payload, self._settings(client_id))
+            return row["id"] if row else None
         except Exception as exc:
             structlog.get_logger().warning(
                 "capture_pick_lookup_failed", error_type=type(exc).__name__
             )
-            return False
+            return None
 
     def close(self, client_id: str, state: dict) -> None:
         from datetime import date

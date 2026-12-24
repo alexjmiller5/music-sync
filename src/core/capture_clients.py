@@ -465,17 +465,21 @@ def drain(
             state.get("reason") == "no_match"
             and len(state.get("no_match_checks", [])) >= NO_MATCH_LIMIT
         )
+        early_pick = None
         if state.get("retry_at") and _parse(state["retry_at"]) > now and not exhausted:
-            # A no-match someone picked a version for is checked now, not tomorrow.
+            # A no-match someone picked a version for is checked now, not tomorrow;
+            # each pick once, so a refused one waits for the daily check.
             resolved = getattr(tasks, "resolved", None)
-            if not (state.get("reason") == "no_match" and resolved and resolved(client_id, state)):
+            pick = state.get("reason") == "no_match" and resolved and resolved(client_id, state)
+            if not pick or pick == state.get("pick_checked"):
                 continue
-        due.append((state["received_at"], client_id, capture_id))
-    for _, client_id, capture_id in sorted(due):
+            early_pick = pick
+        due.append((state["received_at"], client_id, capture_id, early_pick))
+    for _, client_id, capture_id, early_pick in sorted(due, key=lambda d: d[:3]):
         if deadline is not None and time.monotonic() > deadline:
             break
         summary["processed"] += 1
-        if _drain_one(settings, step, client_id, capture_id, now, summary, tasks):
+        if _drain_one(settings, step, client_id, capture_id, now, summary, tasks, early_pick):
             break
     return summary
 
@@ -488,7 +492,9 @@ def _log_task_failure(action: str, exc: Exception) -> None:
     )
 
 
-def _drain_one(settings, step, client_id, capture_id, now, summary, tasks=None) -> bool:
+def _drain_one(
+    settings, step, client_id, capture_id, now, summary, tasks=None, early_pick=None
+) -> bool:
     """Deliver one capture and record what happened; True stops the drain."""
     key = _receipt_key(client_id, capture_id)
     state = _load(settings, key)
@@ -584,6 +590,10 @@ def _drain_one(settings, step, client_id, capture_id, now, summary, tasks=None) 
                 return False
             record(status="added", task_closed=True)
         archive.delete(settings, _queue_key(client_id, capture_id))
+        return False
+    if result.get("reason") == "no_match" and early_pick:
+        # A refused pick is not one of the daily checks: keep the daily timer.
+        record(status="not_added", reason="no_match", pick_checked=early_pick)
         return False
     if result.get("reason") == "no_match":
         checks = [*state.get("no_match_checks", []), _iso(now)]
