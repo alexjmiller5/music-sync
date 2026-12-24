@@ -301,7 +301,7 @@ runs in tests, locally, or on any future platform.
   archive playlists pass through their saved rows), and `rules.ranked` runs the same
   text over an in-memory copy of the mirror for the sync, New songs and sorting. Rule
   references nest at most two deep (`rules.MAX_DEPTH`, refused beyond). After editing
-  the file, reinstall it from a full Soma device: `soma sql "DROP VIEW playlist_members"`
+  the file, reinstall it from a full Soma device: `soma sql "DROP VIEW IF EXISTS playlist_members"`
   then `soma sql "$(cat src/core/playlist_members.sql)"`. Never decide membership or
   order of a ruled playlist anywhere else.
 - The one-time rollout package (`core/package.py`, `scripts/rollout.py`) is

@@ -1,10 +1,11 @@
+CREATE VIEW playlist_members AS
 -- Which songs belong in each playlist, worked out from the facts in Soma.
 -- Curated and archive playlists hold what was put there by hand (their saved rows).
 -- A smart playlist holds the songs its rule matches; New songs holds the songs that
 -- most recently came your way. Music Sync evaluates this same text over its own copy
 -- of the catalog (core/rules.py), so Soma and the app cannot disagree about a rule.
 -- Rule references nest at most two deep (smart.py refuses deeper ones).
-CREATE VIEW playlist_members AS
+-- This file starts with CREATE so `soma sql` logs it as a schema change.
 WITH
 rule AS MATERIALIZED (
   SELECT id AS pid, rule AS r,
@@ -21,28 +22,18 @@ ref AS MATERIALIZED (
   SELECT r.pid, w.value, 0 FROM rule r, json_each(r.r, '$.not_matches_rule_ids') w
 ),
 hit AS MATERIALIZED (
-  -- Per rule, the songs found in the playlists it names and the songs captured the way
-  -- it asks, gathered once so each song is looked up instead of searched for.
-  SELECT r.pid, 'genre' AS k, ps.song_id AS sid
-  FROM rule r, json_each(r.r, '$.genre_any.playlist_ids') w
-  JOIN playlist_songs ps ON ps.playlist_id = w.value AND ps.deleted_at IS NULL
-  UNION
-  SELECT r.pid, 'in', ps.song_id
-  FROM rule r, json_each(r.r, '$.in_playlist_ids_any') w
-  JOIN playlist_songs ps ON ps.playlist_id = w.value AND ps.deleted_at IS NULL
-  UNION
-  SELECT r.pid, 'not in', ps.song_id
-  FROM rule r, json_each(r.r, '$.not_in_playlist_ids') w
+  -- Per rule, the songs found in the playlists it names (k is the rule key naming
+  -- them) and the songs captured the way it asks, gathered once so each song is
+  -- looked up instead of searched for. Three terms: the hub allows five per compound.
+  SELECT r.pid, k.value AS k, ps.song_id AS sid
+  FROM rule r,
+       json_each('["$.genre_any.playlist_ids","$.in_playlist_ids_any","$.not_in_playlist_ids"]') k,
+       json_each(r.r, k.value) w
   JOIN playlist_songs ps ON ps.playlist_id = w.value AND ps.deleted_at IS NULL
   UNION
   -- Rules written before playlists were referenced by ID name them instead.
-  SELECT r.pid, 'in name', ps.song_id
-  FROM rule r, json_each(r.r, '$.in_playlist_any') w
-  JOIN playlists p ON p.name = w.value AND p.deleted_at IS NULL
-  JOIN playlist_songs ps ON ps.playlist_id = p.id AND ps.deleted_at IS NULL
-  UNION
-  SELECT r.pid, 'not in name', ps.song_id
-  FROM rule r, json_each(r.r, '$.not_in_playlist') w
+  SELECT r.pid, k.value, ps.song_id
+  FROM rule r, json_each('["$.in_playlist_any","$.not_in_playlist"]') k, json_each(r.r, k.value) w
   JOIN playlists p ON p.name = w.value AND p.deleted_at IS NULL
   JOIN playlist_songs ps ON ps.playlist_id = p.id AND ps.deleted_at IS NULL
   UNION
@@ -59,17 +50,25 @@ curated AS (
   WHERE ps.added_at IS NOT NULL
   GROUP BY ps.song_id
 ),
+gone AS (
+  -- When a song last left New songs, for rows removed before songs recorded it.
+  SELECT ps.song_id, max(ps.deleted_at) AS at
+  FROM playlist_songs ps
+  JOIN playlists p ON p.id = ps.playlist_id AND p.kind = 'inbox' AND p.deleted_at IS NULL
+  WHERE ps.deleted_at IS NOT NULL
+  GROUP BY ps.song_id
+),
 song AS MATERIALIZED (
   -- came: when the song last came your way, the latest of its Shazam, your own find
   -- and its like. A like on or after the song entered a curated playlist does not count.
   SELECT s.id, s.liked, s.liked_at, s.first_year, s.deezer_genres, s.mb_tags, s.first_seen,
-         s.spotify_ids, s.new_songs_left_at,
+         s.spotify_ids, coalesce(s.new_songs_left_at, g.at) AS new_songs_left_at,
          nullif(max(coalesce(julianday(s.shazam_last_at), 0),
                     coalesce(julianday(s.found_at), 0),
                     CASE WHEN s.liked = 1 AND s.liked_at IS NOT NULL
                               AND (c.at IS NULL OR c.at > julianday(s.liked_at))
                          THEN julianday(s.liked_at) ELSE 0 END), 0) AS came
-  FROM songs s LEFT JOIN curated c ON c.song_id = s.id
+  FROM songs s LEFT JOIN curated c ON c.song_id = s.id LEFT JOIN gone g ON g.song_id = s.id
   WHERE s.deleted_at IS NULL
 ),
 own AS MATERIALIZED (
@@ -103,17 +102,17 @@ own AS MATERIALIZED (
          OR EXISTS (SELECT 1 FROM json_each(s.mb_tags) g
                     JOIN json_each(r.r, '$.genre_any.mb_tags_exact') w
                       ON lower(w.value) = g.value)
-         OR EXISTS (SELECT 1 FROM hit h WHERE h.pid = r.pid AND h.k = 'genre' AND h.sid = s.id))
+         OR EXISTS (SELECT 1 FROM hit h WHERE h.pid = r.pid AND h.k = '$.genre_any.playlist_ids' AND h.sid = s.id))
     AND (json_extract(r.r, '$.in_playlist_ids_any') IS NULL
-         OR EXISTS (SELECT 1 FROM hit h WHERE h.pid = r.pid AND h.k = 'in' AND h.sid = s.id))
+         OR EXISTS (SELECT 1 FROM hit h WHERE h.pid = r.pid AND h.k = '$.in_playlist_ids_any' AND h.sid = s.id))
     AND (json_extract(r.r, '$.not_in_playlist_ids') IS NULL
          OR NOT EXISTS (SELECT 1 FROM hit h
-                        WHERE h.pid = r.pid AND h.k = 'not in' AND h.sid = s.id))
+                        WHERE h.pid = r.pid AND h.k = '$.not_in_playlist_ids' AND h.sid = s.id))
     AND (json_extract(r.r, '$.in_playlist_any') IS NULL
-         OR EXISTS (SELECT 1 FROM hit h WHERE h.pid = r.pid AND h.k = 'in name' AND h.sid = s.id))
+         OR EXISTS (SELECT 1 FROM hit h WHERE h.pid = r.pid AND h.k = '$.in_playlist_any' AND h.sid = s.id))
     AND (json_extract(r.r, '$.not_in_playlist') IS NULL
          OR NOT EXISTS (SELECT 1 FROM hit h
-                        WHERE h.pid = r.pid AND h.k = 'not in name' AND h.sid = s.id))
+                        WHERE h.pid = r.pid AND h.k = '$.not_in_playlist' AND h.sid = s.id))
     AND (json_extract(r.r, '$.captured_by') IS NULL
          OR EXISTS (SELECT 1 FROM hit h
                     WHERE h.pid = r.pid AND h.k = 'captured' AND h.sid = s.id))

@@ -231,13 +231,6 @@ def load_sqlite(
             for p in mirror.playlists.values()
         ],
     )
-    # A song that left New songs stays out until it comes your way again: the catalog
-    # column, or a removed New songs row where the catalog still keeps those.
-    left = {s.id: s.new_songs_left_at for s in mirror.songs.values() if s.new_songs_left_at}
-    inbox = {p.id for p in mirror.playlists.values() if p.kind == "inbox"}
-    for g in mirror.deleted_memberships:
-        if g.playlist_id in inbox and g.deleted_at:
-            left[g.isrc] = max(left.get(g.isrc, ""), g.deleted_at)
     db.executemany(
         "INSERT INTO songs VALUES (?,?,?,?,?,?,?,?,?,?,?,NULL)",
         [
@@ -254,7 +247,7 @@ def load_sqlite(
                 ),
                 s.shazam_last_at,
                 s.found_at,
-                left.get(s.id),
+                s.new_songs_left_at,
             )
             for s in mirror.songs.values()
         ],
