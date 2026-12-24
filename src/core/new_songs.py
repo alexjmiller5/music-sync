@@ -1,9 +1,9 @@
 """New songs: the songs that most recently came your way, newest first. Pure.
 
 A song comes your way at the latest of its Shazam (shazam_last_at), its like
-(liked_at, while liked) and found_at (you found it yourself). The inbox holds
-the `cap` songs with the latest such time; one removed from it by hand stays
-out until it comes your way again.
+(liked_at, while liked) and found_at (you found it yourself). Which songs New songs
+holds, and in what order, is decided by the view in playlist_members.sql; `came_at`
+is the same time for one song, used to place a delivery before the next sync.
 """
 
 import json
@@ -23,40 +23,6 @@ def came_at(song, curated_at: str | None = None) -> str | None:
         liked = None
     times = [song.shazam_last_at, liked, song.found_at]
     return max((t for t in times if t), key=at, default=None)
-
-
-def rank(
-    songs: dict,
-    cap: int,
-    dismissed: dict[str, str] | None = None,
-    curated_at: dict[str, str] | None = None,
-) -> list[str]:
-    """ISRCs of the songs New songs holds, newest first. `dismissed`: isrc -> when
-    it was removed from New songs; it stays out while that is not older than came_at.
-    `curated_at`: isrc -> when it first entered a curated playlist (see came_at)."""
-    timed = []
-    for isrc, song in songs.items():
-        when = came_at(song, (curated_at or {}).get(isrc))
-        if when is None:
-            continue
-        gone = (dismissed or {}).get(isrc)
-        if gone and at(gone) >= at(when):
-            continue
-        timed.append((at(when), isrc))
-    return [isrc for _, isrc in sorted(timed, reverse=True)[:cap]]
-
-
-def order(songs: dict, curated_at: dict[str, str] | None = None) -> list[str]:
-    """Every ISRC in `songs`, newest first by came_at (a smart playlist's order). Songs
-    with no such time follow, newest first_seen first, then by ISRC."""
-    timed, untimed = [], []
-    for isrc, song in songs.items():
-        when = came_at(song, (curated_at or {}).get(isrc))
-        (timed.append((at(when), isrc)) if when else untimed.append(isrc))
-    untimed.sort()
-    # first_seen is a catalog stamp (UTC milliseconds): text order is time order.
-    untimed.sort(key=lambda isrc: songs[isrc].first_seen or "", reverse=True)
-    return [isrc for _, isrc in sorted(timed, reverse=True)] + untimed
 
 
 def edits(current: list[str], desired: list[str]) -> list[tuple]:

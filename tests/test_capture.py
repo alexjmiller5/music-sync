@@ -325,6 +325,9 @@ def test_capture_trims_inbox(settings, capture_path):
     for call in sp.calls:
         if call[0] == "remove":
             assert "spotify:track:9" not in call[2]
+    # Each trimmed song records when it left, so the rules view keeps it out.
+    left = [r for t, rows in hub.pushed if t == "songs" for r in rows if "new_songs_left_at" in r]
+    assert sorted(r["id"] for r in left) == ["US0000000000", "US0000000001"]
 
 
 def test_capture_never_evicts_an_inbox_song_the_catalog_has_not_imported(settings, capture_path):

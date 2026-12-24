@@ -26,6 +26,9 @@ class Song:
     found_at: str | None = None
     # The Cochlea capture this recording was picked for when Spotify had no exact match.
     resolves_capture: str | None = None
+    # When it last left New songs (aged out or removed by hand): it stays out until it
+    # comes your way again.
+    new_songs_left_at: str | None = None
 
 
 @dataclass

@@ -50,9 +50,10 @@ def test_reference_reuses_the_capped_set_and_not_its_uncapped_predicate():
 def test_latest_like_order_ignores_later_shazam_and_curated_like_suppression():
     m = mirror({"v": 1, "latest_likes": 3})
     m.songs["A"].shazam_last_at = "2026-12-01T00:00:00.000Z"
-    selected = {i: m.songs[i] for i in ["A", "B", "C"]}
-    assert rules.order(selected, m.playlists["R"].rule, {"B": T1}) == ["C", "B", "A"]
-    assert rules.order(selected, {"v": 1}, {}) == ["A", "C", "B"]
+    assert rules.ranked(m, {})["R"] == ["C", "B", "A"]
+    # Any other rule orders by when a song came your way; a song with no such time is last.
+    m.playlists["R"].rule = {"v": 1}
+    assert rules.ranked(m, {})["R"] == ["A", "C", "B", "N"]
 
 
 def test_description_names_the_selection():
@@ -69,11 +70,7 @@ def test_offset_dates_sort_by_instant_and_short_pools_remain_short():
     m = mirror({"v": 1, "latest_likes": 10})
     m.songs["B"].liked_at = "2026-01-02T01:00:00+01:00"
     assert rules.evaluate(m, {})["R"] == {"A", "B", "C"}
-    assert rules.order({i: m.songs[i] for i in ["A", "B", "C"]}, m.playlists["R"].rule) == [
-        "C",
-        "B",
-        "A",
-    ]
+    assert rules.ranked(m, {})["R"] == ["C", "B", "A"]
     m.playlists["R"].rule["latest_likes"] = 1
     assert rules.evaluate(m, {})["R"] == {"C"}
 
@@ -98,8 +95,3 @@ def test_reconcile_plans_the_exact_capped_set_in_like_order():
     arranged = [a for a in actions if a.kind == "arrange_items"]
     assert len(arranged) == 1
     assert arranged[0].uris == ["spotify:track:tC", "spotify:track:tB"]
-
-
-def test_order_keeps_untimed_songs_after_dated_songs():
-    m = mirror({"v": 1, "latest_likes": 2})
-    assert rules.order(m.songs, m.playlists["R"].rule) == ["U", "C", "B", "A", "N"]

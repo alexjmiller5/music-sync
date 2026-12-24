@@ -1,16 +1,20 @@
-"""Smart playlist rules: validate, render to SQL, render to a description, evaluate.
+"""Playlist rules: validate, describe, and decide which songs each playlist holds.
 
-The reconciler evaluates rules over an in-memory sqlite copy of the mirror; no
-static copy of the rules is installed in the catalog. New rules reference
-playlists by stable ID; legacy name keys stay readable for old rows only.
+One SQL view decides (`playlist_members.sql`): it reads the rule JSON on each playlists
+row. Soma installs that text as a view; here it runs over an in-memory sqlite copy of
+the mirror, so the app and the catalog cannot disagree. New rules reference playlists
+by stable ID; legacy name keys stay readable for old rows only.
 """
 
 import json
 import re
 import sqlite3
+from pathlib import Path
 
-from core import new_songs
 from core.model import Mirror
+
+VIEW = Path(__file__).with_name("playlist_members.sql").read_text()
+MAX_DEPTH = 2  # how deep rule references nest in the view
 
 KEYS = {
     "v",
@@ -27,6 +31,7 @@ KEYS = {
     "not_isrcs",
     "liked_after",
     "latest_likes",
+    "latest_arrivals",
     "matches_rule_ids_any",
     "not_matches_rule_ids",
 }
@@ -54,6 +59,10 @@ def validate(rule: dict) -> None:
         type(rule["latest_likes"]) is int and rule["latest_likes"] > 0
     ):
         raise RuleError("latest_likes: positive integer required")
+    if "latest_arrivals" in rule and not (
+        type(rule["latest_arrivals"]) is int and rule["latest_arrivals"] > 0 and len(rule) == 2
+    ):
+        raise RuleError("latest_arrivals: positive integer, alone in its rule")
     if "include_unliked" in rule and (
         type(rule["include_unliked"]) is not bool or rule.get("captured_by") != "shazam"
     ):
@@ -101,132 +110,46 @@ def validate(rule: dict) -> None:
         raise RuleError("liked_after: YYYY-MM-DD")
 
 
-def _q(s: str) -> str:
-    return "'" + s.replace("'", "''") + "'"
-
-
-def _pid(name: str, playlist_ids: dict[str, str]) -> str:
-    if name not in playlist_ids:
-        raise RuleError(f"unknown playlist: {name}")
-    if playlist_ids[name] is None:
-        raise RuleError(f"ambiguous playlist: {name}; use its stable ID")
-    return _q(playlist_ids[name])
-
-
-def _genre_sql(g: dict, known_ids: set[str]) -> str:
-    """Deezer genre equals one listed, or a MusicBrainz tag contains one listed (any case)."""
-    any_ = []
-    if "deezer" in g:
-        any_.append(
-            "EXISTS (SELECT 1 FROM json_each(s.deezer_genres) WHERE value IN (%s))"
-            % ",".join(_q(x) for x in g["deezer"])
-        )
-    if "mb_tags_contain" in g:
-        any_.append(
-            "EXISTS (SELECT 1 FROM json_each(s.mb_tags) WHERE %s)"
-            % " OR ".join(f"instr(lower(value), {_q(t.lower())}) > 0" for t in g["mb_tags_contain"])
-        )
-    if "mb_tags_exact" in g:
-        any_.append(_mb_exact_sql(g["mb_tags_exact"]))
-    if "playlist_ids" in g:
-        any_.append(_playlist_sql(g["playlist_ids"], known_ids))
-    return "(" + " OR ".join(any_) + ")"
-
-
-def _mb_exact_sql(tags):
-    values = ",".join(_q(tag.lower()) for tag in tags)
-    return f"EXISTS (SELECT 1 FROM json_each(s.mb_tags) WHERE value IN ({values}))"
-
-
-def _playlist_sql(ids, known_ids):
-    missing = set(ids) - known_ids
-    if missing:
-        raise RuleError(f"unknown playlist ID: {', '.join(sorted(missing))}")
-    values = ",".join(_q(pid) for pid in ids)
-    return (
-        "EXISTS (SELECT 1 FROM playlist_songs ps WHERE ps.song_id = s.id "
-        f"AND ps.deleted_at IS NULL AND ps.playlist_id IN ({values}))"
-    )
-
-
-def to_sql(
+def check(
     rule: dict,
     playlist_ids: dict[str, str],
     known_ids: set[str] | None = None,
     rules_by_id: dict[str, dict] | None = None,
     pid: str | None = None,
     _seen: tuple = (),
-) -> str:
-    """`matches_rule_ids_any` / `not_matches_rule_ids` inline another smart playlist's
-    rule, so one predicate (say a genre) is defined once and reused by several rules."""
+) -> int:
+    """Validate a rule against the catalog; returns how deep its references nest.
+    `matches_rule_ids_any` / `not_matches_rule_ids` reuse another smart playlist's
+    rule, so one predicate (say a genre) is defined once and shared."""
     validate(rule)
-    parts = []
+    if "latest_arrivals" in rule:
+        raise RuleError("latest_arrivals belongs to New songs")
     known_ids = known_ids if known_ids is not None else set(playlist_ids.values())
     seen = _seen + ((pid,) if pid else ())
-    for key, prefix in (("matches_rule_ids_any", ""), ("not_matches_rule_ids", "NOT ")):
-        if key in rule:
-            missing = set(rule[key]) - known_ids
-            if missing:
-                raise RuleError(f"unknown playlist ID: {', '.join(sorted(missing))}")
-            subs = []
-            for ref in rule[key]:
-                if ref in seen:
-                    raise RuleError(f"rule reference cycle through {ref}")
-                if not (rules_by_id or {}).get(ref):
-                    raise RuleError(f"{ref} is not a smart playlist")
-                subs.append(
-                    to_sql(rules_by_id[ref], playlist_ids, known_ids, rules_by_id, ref, seen)
-                )
-            parts.append(f"{prefix}(" + " OR ".join(subs) + ")")
-    for key, prefix in (("in_playlist_ids_any", ""), ("not_in_playlist_ids", "NOT ")):
-        if key in rule:
-            parts.append(f"{prefix}{_playlist_sql(rule[key], known_ids)}")
-    if "not_isrcs" in rule:
-        excluded = ",".join(_q(isrc.upper()) for isrc in rule["not_isrcs"])
-        parts.append(f"upper(s.id) NOT IN ({excluded})")
-    if "deezer_genres_any" in rule:
-        parts.append(
-            "EXISTS (SELECT 1 FROM json_each(s.deezer_genres) WHERE value IN (%s))"
-            % ",".join(_q(g) for g in rule["deezer_genres_any"])
-        )
-    if "genre_any" in rule:
-        parts.append(_genre_sql(rule["genre_any"], known_ids))
-    if "mb_tags_any" in rule:
-        parts.append(_mb_exact_sql(rule["mb_tags_any"]))
-    if "first_year" in rule:
-        fy = rule["first_year"]
-        if "lt" in fy:
-            parts.append(f"s.first_year < {int(fy['lt'])}")
-        if "gte" in fy:
-            parts.append(f"s.first_year >= {int(fy['gte'])}")
-        if "between" in fy:
-            a, b = fy["between"]
-            parts.append(f"s.first_year BETWEEN {int(a)} AND {int(b)}")
-    if "in_playlist_any" in rule:
-        parts.append(
-            "EXISTS (SELECT 1 FROM playlist_songs ps WHERE ps.song_id = s.id AND ps.deleted_at IS NULL AND ps.playlist_id IN (%s))"
-            % ",".join(_pid(n, playlist_ids) for n in rule["in_playlist_any"])
-        )
-    if "not_in_playlist" in rule:
-        parts.append(
-            "NOT EXISTS (SELECT 1 FROM playlist_songs ps WHERE ps.song_id = s.id AND ps.deleted_at IS NULL AND ps.playlist_id IN (%s))"
-            % ",".join(_pid(n, playlist_ids) for n in rule["not_in_playlist"])
-        )
-    if "captured_by" in rule:
-        parts.append(
-            f"EXISTS (SELECT 1 FROM captures c WHERE c.isrc = s.id AND c.from_kind = {_q(rule['captured_by'])})"
-        )
-    if "liked_after" in rule:
-        parts.append(f"s.liked_at >= {_q(rule['liked_after'])}")
-    predicate = "(" + " AND ".join(parts) + ")" if parts else "(1=1)"
-    if "latest_likes" in rule:
-        return (
-            "s.id IN (SELECT id FROM songs s WHERE s.liked = 1 "
-            f"AND s.liked_at IS NOT NULL AND {predicate} "
-            "ORDER BY julianday(s.liked_at) DESC, s.id DESC "
-            f"LIMIT {rule['latest_likes']})"
-        )
-    return predicate
+    depth = 0
+    for key in ("matches_rule_ids_any", "not_matches_rule_ids"):
+        for ref in rule.get(key, []):
+            if ref not in known_ids:
+                raise RuleError(f"unknown playlist ID: {ref}")
+            if ref in seen:
+                raise RuleError(f"rule reference cycle through {ref}")
+            if not (rules_by_id or {}).get(ref):
+                raise RuleError(f"{ref} is not a smart playlist")
+            depth = max(
+                depth, 1 + check(rules_by_id[ref], playlist_ids, known_ids, rules_by_id, ref, seen)
+            )
+    if depth > MAX_DEPTH:
+        raise RuleError(f"rule references nest deeper than {MAX_DEPTH}")
+    ids = [*rule.get("in_playlist_ids_any", []), *rule.get("not_in_playlist_ids", [])]
+    ids += rule.get("genre_any", {}).get("playlist_ids", [])
+    if missing := set(ids) - known_ids:
+        raise RuleError(f"unknown playlist ID: {', '.join(sorted(missing))}")
+    for name in [*rule.get("in_playlist_any", []), *rule.get("not_in_playlist", [])]:
+        if name not in playlist_ids:
+            raise RuleError(f"unknown playlist: {name}")
+        if playlist_ids[name] is None:
+            raise RuleError(f"ambiguous playlist: {name}; use its stable ID")
+    return depth
 
 
 def describe(rule: dict, synced: str, playlist_names: dict[str, str] | None = None) -> str:
@@ -284,15 +207,39 @@ def describe(rule: dict, synced: str, playlist_names: dict[str, str] | None = No
     return " · ".join(seg)[:300]
 
 
-def load_sqlite(mirror: Mirror) -> sqlite3.Connection:
+def load_sqlite(
+    mirror: Mirror,
+    rules_by_id: dict[str, dict],
+    routable: set[str] | None = None,
+) -> sqlite3.Connection:
+    """The mirror as the tables the view reads. `rules_by_id`: the rule each ruled
+    playlist is evaluated with. `routable`: the songs Spotify can play (default: those
+    with a Spotify ID); New songs holds no other."""
     db = sqlite3.connect(":memory:")
     db.executescript("""
-        CREATE TABLE songs (id TEXT PRIMARY KEY, liked INT, liked_at TEXT, first_year INT, deezer_genres TEXT, mb_tags TEXT);
-        CREATE TABLE playlist_songs (id TEXT PRIMARY KEY, playlist_id TEXT, song_id TEXT, deleted_at TEXT);
-        CREATE TABLE captures (isrc TEXT, from_kind TEXT);
+        CREATE TABLE playlists (id TEXT PRIMARY KEY, name TEXT, kind TEXT, rule TEXT, deleted_at TEXT);
+        CREATE TABLE songs (id TEXT PRIMARY KEY, liked INT, liked_at TEXT, first_year INT,
+            deezer_genres TEXT, mb_tags TEXT, first_seen TEXT, spotify_ids TEXT,
+            shazam_last_at TEXT, found_at TEXT, new_songs_left_at TEXT, deleted_at TEXT);
+        CREATE TABLE playlist_songs (id TEXT, playlist_id TEXT, song_id TEXT, added_at TEXT, deleted_at TEXT);
+        CREATE TABLE provenance (to_kind TEXT, to_ref TEXT, rel TEXT, from_kind TEXT, deleted_at TEXT);
     """)
     db.executemany(
-        "INSERT INTO songs VALUES (?,?,?,?,?,?)",
+        "INSERT INTO playlists VALUES (?,?,?,?,NULL)",
+        [
+            (p.id, p.name, p.kind, json.dumps(rules_by_id[p.id]) if p.id in rules_by_id else None)
+            for p in mirror.playlists.values()
+        ],
+    )
+    # A song that left New songs stays out until it comes your way again: the catalog
+    # column, or a removed New songs row where the catalog still keeps those.
+    left = {s.id: s.new_songs_left_at for s in mirror.songs.values() if s.new_songs_left_at}
+    inbox = {p.id for p in mirror.playlists.values() if p.kind == "inbox"}
+    for g in mirror.deleted_memberships:
+        if g.playlist_id in inbox and g.deleted_at:
+            left[g.isrc] = max(left.get(g.isrc, ""), g.deleted_at)
+    db.executemany(
+        "INSERT INTO songs VALUES (?,?,?,?,?,?,?,?,?,?,?,NULL)",
         [
             (
                 s.id,
@@ -301,51 +248,80 @@ def load_sqlite(mirror: Mirror) -> sqlite3.Connection:
                 s.first_year,
                 json.dumps(s.deezer_genres),
                 json.dumps(s.mb_tags),
+                s.first_seen,
+                json.dumps(
+                    s.spotify_ids if routable is None else ["routable"] * (s.id in routable)
+                ),
+                s.shazam_last_at,
+                s.found_at,
+                left.get(s.id),
             )
             for s in mirror.songs.values()
         ],
     )
     db.executemany(
-        "INSERT INTO playlist_songs VALUES (?,?,?,NULL)",
-        [(m.id, m.playlist_id, m.isrc) for m in mirror.memberships.values()],
+        "INSERT INTO playlist_songs VALUES (?,?,?,?,?)",
+        [
+            (m.id, m.playlist_id, m.isrc, m.added_at, m.deleted_at)
+            for m in [*mirror.memberships.values(), *mirror.deleted_memberships]
+        ],
     )
-    db.executemany("INSERT INTO captures VALUES (?,?)", list(mirror.captures))
+    db.executemany(
+        "INSERT INTO provenance VALUES ('songs',?,'imported_from',?,NULL)", list(mirror.captures)
+    )
+    db.executescript(VIEW)
     return db
 
 
-def evaluate(
-    mirror: Mirror, playlist_ids: dict[str, str], errors: dict[str, str] | None = None
-) -> dict[str, set[str]]:
-    db = load_sqlite(mirror)
+def ranked(
+    mirror: Mirror,
+    playlist_ids: dict[str, str],
+    errors: dict[str, str] | None = None,
+    *,
+    inbox_cap: int = 100,
+    routable: set[str] | None = None,
+) -> dict[str, list[str]]:
+    """Each ruled playlist's songs in playlist order: every smart playlist, and New
+    songs (its own `latest_arrivals` rule, or the `inbox_cap` latest arrivals)."""
     playlist_ids = dict(playlist_ids)
     current_names = {}
     for p in mirror.playlists.values():
         if p.name in current_names and current_names[p.name] != p.id:
             playlist_ids[p.name] = None
         current_names[p.name] = p.id
-    out = {}
     smart_rules = {p.id: p.rule for p in mirror.playlists.values() if p.kind == "smart"}
+    known = set(mirror.playlists)
+    valid = {}
     for p in mirror.playlists.values():
+        if p.kind == "inbox":
+            valid[p.id] = p.rule or {"v": 1, "latest_arrivals": inbox_cap}
         if p.kind != "smart":
             continue
         try:
-            where = to_sql(p.rule, playlist_ids, set(mirror.playlists), smart_rules, p.id)
-            liked = "" if p.rule.get("include_unliked") else "s.liked = 1 AND "
-            sql = f"SELECT id FROM songs s WHERE {liked}{where}"
+            check(p.rule, playlist_ids, known, smart_rules, p.id)
+            valid[p.id] = p.rule
         except RuleError as e:
             if errors is None:
                 raise
             errors[p.id] = str(e)
-            continue
-        out[p.id] = {r[0] for r in db.execute(sql)}
+    # A rule that refers to a rule with an error cannot be decided either.
+    out: dict[str, list[str]] = {pid: [] for pid in valid}
+    rows = load_sqlite(mirror, valid, routable).execute(
+        "SELECT playlist_id, song_id FROM playlist_members "
+        "WHERE position IS NOT NULL ORDER BY playlist_id, position"
+    )
+    for pid, isrc in rows:
+        out[pid].append(isrc)
     return out
 
 
-def order(songs: dict, rule: dict, curated_at: dict | None = None) -> list[str]:
-    if "latest_likes" in rule:
-        timed = {i: s for i, s in songs.items() if s.liked_at}
-        untimed = {i: s for i, s in songs.items() if not s.liked_at}
-        return sorted(
-            timed, key=lambda i: (new_songs.at(timed[i].liked_at), i), reverse=True
-        ) + new_songs.order(untimed, curated_at)
-    return new_songs.order(songs, curated_at)
+def evaluate(
+    mirror: Mirror, playlist_ids: dict[str, str], errors: dict[str, str] | None = None
+) -> dict[str, set[str]]:
+    """The songs each smart playlist's rule matches."""
+    kinds = {p.id: p.kind for p in mirror.playlists.values()}
+    return {
+        pid: set(songs)
+        for pid, songs in ranked(mirror, playlist_ids, errors).items()
+        if kinds[pid] == "smart"
+    }

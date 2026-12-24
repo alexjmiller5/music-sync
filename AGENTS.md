@@ -294,8 +294,16 @@ runs in tests, locally, or on any future platform.
   separately from `first_year`. Playlist pulls request album type and date precision.
 - Smart rules reference playlists by stable ID and are validated against the
   current catalog before the worker writes the row; the hub's
-  `playlists-rule-iff-smart` invariant is the only installed catalog rule for
-  them. No static rule snapshot is installed in the catalog.
+  `playlists-rule-iff-smart` invariant guards the row.
+- **One view decides every ruled playlist**: `src/core/playlist_members.sql`. It reads
+  the rule JSON on each playlists row, so a rule change needs no reinstall. Soma holds
+  it as the view `playlist_members` (id, playlist_id, song_id, position; curated and
+  archive playlists pass through their saved rows), and `rules.ranked` runs the same
+  text over an in-memory copy of the mirror for the sync, New songs and sorting. Rule
+  references nest at most two deep (`rules.MAX_DEPTH`, refused beyond). After editing
+  the file, reinstall it from a full Soma device: `soma sql "DROP VIEW playlist_members"`
+  then `soma sql "$(cat src/core/playlist_members.sql)"`. Never decide membership or
+  order of a ruled playlist anywhere else.
 - The one-time rollout package (`core/package.py`, `scripts/rollout.py`) is
   built from a preview receipt, the owner's decision manifest and a private spec
   kept outside git. Apply needs `confirm` = the package digest, validates every
@@ -321,8 +329,10 @@ runs in tests, locally, or on any future platform.
   `found_at` is the songs you found yourself: Music Sync sets it to the Spotify add
   time when you first add a song new to the catalog to a curated playlist or New
   songs, and moves it later when you add a known song to New songs by hand. A song
-  removed from New songs (tombstoned inbox membership) stays out until it comes
-  your way after that. A capture inserts at its listening-time position and trims
+  that leaves New songs (aged out or removed by hand) gets `songs.new_songs_left_at`
+  and stays out until it comes your way after that. Its size is the inbox row's own
+  rule `{"v": 1, "latest_arrivals": N}` (`just rules new-songs <id> <n>`), falling back
+  to `inbox_cap`. A capture inserts at its listening-time position and trims
   by time; the next reconcile settles the exact order.
 - Smart rules can combine exact MusicBrainz tags and curated playlist
   membership with the other `genre_any` alternatives. Rule-specific
@@ -338,7 +348,7 @@ runs in tests, locally, or on any future platform.
   live evidence before continuing. The operator cannot edit preferences
   through the workspace registry while reconciliation is pending.
 - **Smart playlist order**: every smart playlist is ordered newest first by the
-  same came-your-way time as New songs (`new_songs.order`, curated_at applied);
+  same came-your-way time as New songs (the view's `position`, curated adds applied);
   songs without one follow, newest `first_seen` first, then ISRC. Membership
   rules with `latest_likes: N` instead select at most N liked songs with known
   like dates after all filters, ordered by actual like instant then ISRC,
@@ -482,7 +492,8 @@ src/core/
   mirror.py                  load the mirror (songs, playlists, playlist_songs) from the hub
   metadata.py                pure observed base-field patches and per-field archive evidence
   metadata_replay.py         metadata-only recovery from one retained Spotify archive
-  rules.py                   rule JSON validation, -> SQL, -> description
+  rules.py                   rule JSON validation, description, evaluation through the view
+  playlist_members.sql       the view deciding every ruled playlist (also installed in soma)
   reconcile.py                pure diff: (mirror, live) -> list of actions
   actions.py                 apply actions to Spotify and the hub; run log
   flags.py                   deliver retained flag batches to Soma

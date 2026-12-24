@@ -30,6 +30,7 @@ SONG_COLS = [
     "shazam_last_at",
     "found_at",
     "resolves_capture",
+    "new_songs_left_at",
     "deleted_at",
 ]
 PLAYLIST_COLS = [
@@ -60,7 +61,7 @@ PROV_COLS = [
 ]
 
 
-CACHE_VERSION = 2
+CACHE_VERSION = 3
 FULL_REFRESH_SECONDS = 7 * 24 * 3600
 # Provenance holds every media source; the mirror reads only these two song
 # slices, or the hub cannot serve the table within its limits.
@@ -220,6 +221,7 @@ def _from_rows(rows, provenance):
             r.get("shazam_last_at"),
             r.get("found_at"),
             r.get("resolves_capture"),
+            r.get("new_songs_left_at"),
         )
         for r in rows["songs"]
         if not r.get("deleted_at")

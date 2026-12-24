@@ -3,7 +3,7 @@
 import dataclasses
 from datetime import datetime, timezone
 
-from core import covers, metadata, new_songs, playback, rules
+from core import covers, metadata, playback, rules
 from core.config import PlaybackPreference
 from core.model import Action, Live, LiveItem, Membership, Mirror, Song
 
@@ -418,13 +418,28 @@ def plan(
 
     # New songs (rule 6): the inbox_cap songs that most recently came your way,
     # newest first (core/new_songs.py), reached by one arrange operation.
-    dismissed = {
-        g.isrc: g.deleted_at
-        for g in mirror.deleted_memberships
-        if g.playlist_id in inbox_ids and g.deleted_at
+    # One view decides every ruled playlist (core/rules.py): New songs here, the smart
+    # playlists below, including freshly observed songs and gestures.
+    for isrc in liked_effective:
+        if isrc in view.songs:
+            view.songs[isrc].liked = 1
+    for isrc in unhearted:
+        if isrc in view.songs:
+            view.songs[isrc].liked = 0
+    in_inbox = {
+        it.isrc: it.uri
+        for pid in inbox_ids
+        if pid in live.playlists
+        for it in live.playlists[pid].items or []
+        if it.isrc
     }
-    curated_at = new_songs.first_curated(
-        [*view.memberships.values(), *mirror.deleted_memberships], kind_of
+    rule_errors: dict[str, str] = {}
+    ranked = rules.ranked(
+        view,
+        names,
+        rule_errors,
+        inbox_cap=inbox_cap,
+        routable={isrc for isrc in view.songs if isrc in in_inbox or routing_uri(isrc)},
     )
     for pid in inbox_ids - paused:
         lp = live.playlists.get(pid)
@@ -438,13 +453,9 @@ def plan(
             flags.append(f"{lp.name}: holds an item without an ISRC; its order is left alone")
             continue
         held = {it.isrc: it for it in lp.items}
+        order = ranked.get(pid, [])
         uri_of = {isrc: it.uri for isrc, it in held.items()}
-        eligible = {}
-        for isrc, s in view.songs.items():
-            uri = uri_of.get(isrc) or routing_uri(isrc)
-            if uri:
-                uri_of[isrc], eligible[isrc] = uri, s
-        order = new_songs.rank(eligible, inbox_cap, dismissed, curated_at)
+        uri_of.update({isrc: routing_uri(isrc) for isrc in order if isrc not in uri_of})
         for isrc in order:
             if isrc not in held:
                 known = mirror.memberships.get((pid, isrc))
@@ -482,15 +493,8 @@ def plan(
                 Action("arrange_items", playlist_id=pid, uris=uris, reason="new songs order")
             )
 
-    # smart materialization (rule 7), including freshly observed songs and gestures.
-    for isrc in liked_effective:
-        if isrc in view.songs:
-            view.songs[isrc].liked = 1
-    for isrc in unhearted:
-        if isrc in view.songs:
-            view.songs[isrc].liked = 0
-    rule_errors: dict[str, str] = {}
-    desired = rules.evaluate(view, names, rule_errors)
+    # smart materialization (rule 7)
+    desired = {pid: set(songs) for pid, songs in ranked.items() if kind_of.get(pid) == "smart"}
     for pid, msg in rule_errors.items():
         name = mirror.playlists[pid].name if pid in mirror.playlists else pid
         rule_flags.append(f"{name}: rule error: {msg}")
@@ -614,8 +618,7 @@ def plan(
         if any(not it.isrc for it in lp.items):
             flags.append(f"{p.name}: holds an item without an ISRC; its order is left alone")
         else:
-            final = {isrc: view.songs[isrc] for (q, isrc) in actual if q == pid}
-            uris = [actual[(pid, isrc)].uri for isrc in rules.order(final, p.rule, curated_at)]
+            uris = [actual[(pid, isrc)].uri for isrc in ranked[pid] if (pid, isrc) in actual]
             current, kept = [it.uri for it in lp.items], set(uris)
             # Removals alone keep the others' order; any add is placed by the arrangement.
             if uris != [u for u in current if u in kept]:
@@ -756,25 +759,46 @@ def plan(
             action.current = replaced_orders[action.playlist_id]
     rank = {k: i for i, k in enumerate(ORDER)}
     return sorted(
-        (
-            a
-            for a in acts
-            if not (a.kind == "upsert_membership" and a.playlist_id in expired_ids)
-            and not (
-                a.playlist_id in paused
-                and a.kind
-                in {
-                    "add_item",
-                    "remove_item",
-                    "readd_item",
-                    "arrange_items",
-                    "delete_playlist",
-                    "delete_membership",
-                }
-            )
+        _left(
+            [
+                a
+                for a in acts
+                if not (a.kind == "upsert_membership" and a.playlist_id in expired_ids)
+                and not (
+                    a.playlist_id in paused
+                    and a.kind
+                    in {
+                        "add_item",
+                        "remove_item",
+                        "readd_item",
+                        "arrange_items",
+                        "delete_playlist",
+                        "delete_membership",
+                    }
+                )
+            ],
+            inbox_ids,
         ),
         key=lambda a: rank[a.kind],
     )
+
+
+def _left(acts: list[Action], inbox_ids: set[str]) -> list[Action]:
+    """A song leaving New songs is a fact about the song (`new_songs_left_at`): it stays
+    out until it comes your way again, whether it aged out or was removed by hand."""
+    out = list(acts)
+    first = {}
+    for a in acts:
+        if a.kind == "upsert_song":
+            first.setdefault(a.isrc, a)
+    for a in acts:
+        if a.kind == "delete_membership" and a.playlist_id in inbox_ids:
+            left = {"new_songs_left_at": a.row["deleted_at"]}
+            if a.isrc in first:
+                first[a.isrc].row.update(left)
+            else:
+                out.append(Action("upsert_song", isrc=a.isrc, row={"id": a.isrc, **left}))
+    return out
 
 
 def observe(
@@ -896,7 +920,8 @@ def observe(
         )
         if a.isrc is None or a.isrc in catalogued
     ]
-    return metadata.merge_actions(acts, observed)
+    inbox_ids = {pid for pid, p in mirror.playlists.items() if p.kind == "inbox"}
+    return _left(metadata.merge_actions(acts, observed), inbox_ids)
 
 
 def smart_orders(mirror: Mirror, live: Live, actions: list[Action]) -> dict[str, list[str]]:

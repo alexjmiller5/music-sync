@@ -1129,3 +1129,19 @@ def test_preferred_playback_collapses_only_the_opted_in_smart_playlist(year, rul
 
     m.playlists["OTHER"].rule = {"v": 1, "in_playlist_ids_any": ["TARGET"]}
     assert not kinds(plan(live), "remove_item")
+
+
+def test_a_song_leaving_new_songs_records_when_it_left():
+    m = base()
+    m.memberships[("IN", "C")] = Membership("IN", "C", "tC", "2026-08-01T00:00:00.000Z", None)
+    live = Live(
+        {"IN": live_pl("IN", "new songs", []), "CU": live_pl("CU", "mood list", [item("A")])},
+        {"A": item("A"), "B": item("B")},
+        {},
+    )
+    acts = reconcile.plan(m, live, NOW)
+    gone = [a for a in kinds(acts, "delete_membership") if a.playlist_id == "IN"]
+    assert [a.isrc for a in gone] == ["C"]
+    left = {a.isrc: a.row.get("new_songs_left_at") for a in kinds(acts, "upsert_song")}
+    assert left["C"] == gone[0].row["deleted_at"]
+    assert left.get("A") is None

@@ -1031,6 +1031,7 @@ def test_direct_imports_keep_hub_timestamp_fallback(settings, archive_store, flo
             "provenance",
             "playlist_songs",
             "playlist_songs",
+            "songs",
         ]
 
 

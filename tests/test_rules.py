@@ -44,9 +44,37 @@ def test_validate_rejects(bad):
         rules.validate(bad)
 
 
-def test_to_sql_unknown_playlist_name():
+def test_check_refuses_an_unknown_playlist_name():
     with pytest.raises(rules.RuleError, match="unknown playlist"):
-        rules.to_sql({"v": 1, "in_playlist_any": ["nope"]}, IDS)
+        rules.check({"v": 1, "in_playlist_any": ["nope"]}, IDS)
+
+
+def test_rule_references_nest_at_most_as_deep_as_the_view_resolves():
+    chain = {
+        "A": {"v": 1, "matches_rule_ids_any": ["B"]},
+        "B": {"v": 1, "matches_rule_ids_any": ["C"]},
+        "C": {"v": 1, "matches_rule_ids_any": ["D"]},
+        "D": {"v": 1, "first_year": {"lt": 2000}},
+    }
+    assert rules.check(chain["B"], {}, set(chain), chain, "B") == 2
+    with pytest.raises(rules.RuleError, match="deeper"):
+        rules.check(chain["A"], {}, set(chain), chain, "A")
+
+
+def test_a_reference_two_rules_deep_is_resolved():
+    songs = {"OLD": song("OLD", year=1990), "NEW": song("NEW", year=2010)}
+    playlists = {
+        pid: Playlist(pid, pid, "smart", rule, None, None, 1, None)
+        for pid, rule in {
+            "A": {"v": 1, "not_matches_rule_ids": ["B"]},
+            "B": {"v": 1, "matches_rule_ids_any": ["C"]},
+            "C": {"v": 1, "first_year": {"lt": 2000}},
+            "E": {"v": 1, "not_matches_rule_ids": ["F"]},
+            "F": {"v": 1, "not_matches_rule_ids": ["C"]},
+        }.items()
+    }
+    got = rules.evaluate(Mirror(songs, playlists, {}, [], set()), {})
+    assert got == {"A": {"NEW"}, "B": {"OLD"}, "C": {"OLD"}, "E": {"OLD"}, "F": {"NEW"}}
 
 
 def test_describe():

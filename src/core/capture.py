@@ -437,6 +437,8 @@ def capture(
         hub.push(
             "playlist_songs", [{"id": f"{inbox.id}:{i.isrc}", "deleted_at": now_s} for i in extra]
         )
+        # Leaving New songs is a fact about the song: it stays out until it comes again.
+        hub.push("songs", [{"id": i.isrc, "new_songs_left_at": now_s} for i in extra])
     return done
 
 

@@ -43,7 +43,8 @@ src/core/         business logic (plain Python, portable, no Modal imports)
   web_client.py      the same methods through the web player, web_session.py signs in
   hub.py              soma hub HTTP client (pull, push, derive)
   mirror.py           load the mirror (songs, playlists, playlist_songs) from the hub
-  rules.py            rule JSON validation, -> SQL, -> description
+  rules.py            rule JSON validation, description, evaluation through the view
+  playlist_members.sql  the view deciding every ruled playlist (also installed in soma)
   reconcile.py         pure diff: (mirror, live) -> list of actions
   actions.py          apply actions to Spotify and the hub; run log
   flags.py            deliver retained flag batches to Soma

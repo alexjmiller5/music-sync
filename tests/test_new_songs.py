@@ -9,6 +9,22 @@ def song(isrc, **kw):
     return Song(isrc, kw.pop("liked", 0), kw.pop("liked_at", None), T1, **kw)
 
 
+def held(songs, cap=10, curated_at=None, kind="inbox", rule=None):
+    """What the view puts in New songs (or, with kind smart, a match-all smart playlist)."""
+    from core import rules
+    from core.model import Membership, Mirror, Playlist
+
+    playlists = {
+        "P": Playlist("P", "p", kind, {"v": 1} if kind == "smart" else rule, None, None, 1, None),
+        "CU": Playlist("CU", "mine", "curated", None, None, None, 1, None),
+    }
+    members = {
+        ("CU", i): Membership("CU", i, "t", at, None) for i, at in (curated_at or {}).items()
+    }
+    m = Mirror(songs, playlists, members, [], set())
+    return rules.ranked(m, {}, inbox_cap=cap, routable=set(songs))["P"]
+
+
 def test_a_song_comes_your_way_at_its_latest_shazam_like_or_find():
     assert new_songs.came_at(song("A")) is None
     assert new_songs.came_at(song("A", shazam_last_at=T2)) == T2
@@ -29,15 +45,18 @@ def test_ranking_interleaves_likes_and_shazams_newest_first_and_caps():
         "FOUND": song("FOUND", found_at=T1),
         "NONE": song("NONE"),
     }
-    assert new_songs.rank(songs, cap=10) == ["SHAZAM", "LIKED", "FOUND"]
-    assert new_songs.rank(songs, cap=2) == ["SHAZAM", "LIKED"]
+    assert held(songs) == ["SHAZAM", "LIKED", "FOUND"]
+    assert held(songs, cap=2) == ["SHAZAM", "LIKED"]
+    # The size written on New songs itself wins over the app default.
+    assert held(songs, cap=2, rule={"v": 1, "latest_arrivals": 1}) == ["SHAZAM"]
 
 
 def test_a_song_removed_from_new_songs_stays_out_until_it_comes_your_way_again():
     songs = {"A": song("A", shazam_last_at=T2), "B": song("B", shazam_last_at=T1)}
-    assert new_songs.rank(songs, cap=10, dismissed={"A": T3}) == ["B"]
+    songs["A"].new_songs_left_at = T3
+    assert held(songs) == ["B"]
     songs["A"].liked, songs["A"].liked_at = 1, T4  # liked after it was removed
-    assert new_songs.rank(songs, cap=10, dismissed={"A": T3}) == ["A", "B"]
+    assert held(songs) == ["A", "B"]
 
 
 def apply(current, ops):
@@ -122,20 +141,20 @@ def test_a_like_of_a_song_already_in_a_curated_playlist_is_not_when_it_came_your
     assert new_songs.came_at(s, curated_at=T4) == T3  # liked first, curated later
     assert new_songs.came_at(s) == T3
     songs = {"A": s, "B": song("B", shazam_last_at=T2)}
-    assert new_songs.rank(songs, cap=10, curated_at={"A": T2}) == ["B", "A"]
+    assert held(songs, curated_at={"A": T2}) == ["B", "A"]
 
 
 def test_a_smart_playlist_orders_every_song_newest_first_untimed_last():
     songs = {
         "LIKED": song("LIKED", liked=1, liked_at=T2),
-        "SHAZAM": song("SHAZAM", shazam_last_at=T3),
+        "SHAZAM": song("SHAZAM", liked=1, shazam_last_at=T3),
         "CURATED": song("CURATED", liked=1, liked_at=T4),  # liked by Music Sync: untimed
         "NEWER": Song("NEWER", 1, None, T2),
         "OLDER_B": Song("OLDER_B", 1, None, T1),
         "OLDER_A": Song("OLDER_A", 1, None, T1),
     }
     # Untimed songs follow, newest first_seen first, then ISRC: a stable order.
-    assert new_songs.order(songs, {"CURATED": T0}) == [
+    assert held(songs, curated_at={"CURATED": T0}, kind="smart") == [
         "SHAZAM",
         "LIKED",
         "NEWER",

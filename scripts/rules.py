@@ -6,6 +6,7 @@
     uv run scripts/rules.py curated <playlist_id>              # classify a playlist as curated
     uv run scripts/rules.py archive <playlist_id>              # preserve a read-only backup
     uv run scripts/rules.py clear <playlist_id>                # smart -> curated
+    uv run scripts/rules.py new-songs <playlist_id> <n>        # New songs holds the latest n arrivals
     uv run scripts/rules.py cover <playlist_id> <image.jpg>    # set the cover (JPEG <= ~192 KB)
     uv run scripts/rules.py import-covers [--apply]            # seed covers from Spotify's images
 
@@ -37,6 +38,8 @@ def main(argv: list[str]) -> int:
             body = {"action": "smart", "playlist_id": pid, "rule": json.loads(rule)}
         case [("curated" | "clear" | "archive") as action, pid]:
             body = {"action": action, "playlist_id": pid}
+        case ["new-songs", pid, cap]:
+            body = {"action": "new-songs", "playlist_id": pid, "cap": int(cap)}
         case ["cover", pid, path]:
             image = base64.b64encode(Path(path).read_bytes()).decode()
             body = {"action": "cover", "playlist_id": pid, "image_b64": image}

@@ -3,6 +3,7 @@
 This is the only writer of `playlists.kind` / `rule` / `pinned` / `expires_at`; it runs
 in the serialized worker (`just rules ...`). Rules reference playlists by ID, and the
 hub's `playlists-rule-iff-smart` invariant rejects a smart row without a valid rule.
+New songs carries one rule of its own: how many of the latest arrivals it holds.
 """
 
 from core import rules
@@ -40,7 +41,7 @@ def _check(rule, mirror: Mirror, pid: str | None = None):
     if pid:
         smart_rules[pid] = rule
     try:
-        rules.to_sql(rule, names, set(mirror.playlists), smart_rules, pid)
+        rules.check(rule, names, set(mirror.playlists), smart_rules, pid)
     except rules.RuleError as exc:
         raise ConfigError(str(exc)) from exc
 
@@ -97,6 +98,16 @@ def configure(body: dict, *, hub, mirror: Mirror, live_names: dict, today: str, 
                 body.get("pinned", 1),
                 body.get("expires_at"),
             )
+        elif action == "new-songs":
+            existing = mirror.playlists.get(pid)
+            if existing is None or existing.kind != "inbox":
+                raise ConfigError("only New songs holds the latest arrivals")
+            rule = {"v": 1, "latest_arrivals": body.get("cap")}
+            try:
+                rules.validate(rule)
+            except rules.RuleError as exc:
+                raise ConfigError(str(exc)) from exc
+            out = {"id": pid, "rule": rule}
         elif action in ("curated", "clear", "archive"):
             existing = mirror.playlists.get(pid)
             if action == "clear" and (existing is None or existing.kind != "smart"):
@@ -117,6 +128,6 @@ def configure(body: dict, *, hub, mirror: Mirror, live_names: dict, today: str, 
                 "deleted_at": None,
             }
         else:
-            raise ConfigError("action must be create, smart, curated, archive or clear")
+            raise ConfigError("action must be create, smart, new-songs, curated, archive or clear")
     hub.push("playlists", [out])
     return out

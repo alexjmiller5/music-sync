@@ -188,3 +188,24 @@ def test_archive_configuration_preserves_the_spotify_playlist():
     )
     assert row["kind"] == "archive" and row["rule"] is None and row["pinned"] == 1
     assert not spotify.created
+
+
+def test_new_songs_size_is_a_rule_on_the_inbox_only():
+    hub = Hub()
+    out = smart.configure(
+        {"action": "new-songs", "playlist_id": "N", "cap": 50},
+        hub=hub,
+        mirror=mirror(),
+        live_names=LIVE,
+        today=TODAY,
+    )
+    assert out == {"id": "N", "rule": {"v": 1, "latest_arrivals": 50}}
+    assert hub.pushed == [("playlists", [out])]
+    for body in (
+        {"action": "new-songs", "playlist_id": "C", "cap": 50},
+        {"action": "new-songs", "playlist_id": "N", "cap": 0},
+        {"action": "smart", "playlist_id": "C", "rule": {"v": 1, "latest_arrivals": 5}},
+    ):
+        with pytest.raises(smart.ConfigError):
+            smart.configure(body, hub=hub, mirror=mirror(), live_names=LIVE, today=TODAY)
+    assert len(hub.pushed) == 1
