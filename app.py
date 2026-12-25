@@ -231,7 +231,11 @@ def _quick_likes(body):
             structlog.get_logger().info("quick_likes_done", **result)
             return result
         except Exception as exc:
-            structlog.get_logger().error("quick_likes_failed", error_type=type(exc).__name__)
+            structlog.get_logger().error(
+                "quick_likes_failed",
+                error_type=type(exc).__name__,
+                **getattr(exc, "diagnostic", {}),
+            )
             return {"error": type(exc).__name__}
 
     if body.get("all_workspaces") is True:

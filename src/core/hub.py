@@ -15,12 +15,20 @@ USER_AGENT = "music-sync/0.1 (+https://github.com/alexjmiller5/music-sync)"
 
 
 class HubError(RuntimeError):
-    def __init__(self, message, *, category="hub", status=None, route=None):
+    def __init__(self, message, *, category="hub", status=None, route=None, rejected=None):
         super().__init__(message)
         self.diagnostic = {"category": category}
         self.route = route
         if status is not None:
             self.diagnostic["status"] = status
+        first = rejected[0] if isinstance(rejected, list) and rejected else None
+        if isinstance(first, dict):
+            # Rule and column names only: the message and row can quote row values.
+            self.diagnostic.update(
+                category="rejected",
+                rule=str(first.get("rule"))[:80],
+                col=str(first.get("col"))[:80],
+            )
 
 
 class RevisionConflict(HubError):
@@ -223,7 +231,7 @@ class Hub:
             or receipt["rejected"]
             or receipt["inserted"] + receipt["existing"] != [row["id"]]
         ):
-            raise HubError("invalid or rejected insert receipt")
+            raise HubError("invalid or rejected insert receipt", rejected=receipt.get("rejected"))
         return receipt
 
     def insert_rows(self, table, rows):
@@ -246,7 +254,7 @@ class Hub:
             raise HubError("invalid insert receipt")
         accounted = receipt["inserted"] + receipt["existing"]
         if receipt["rejected"] or len(accounted) != len(ids) or set(accounted) != set(ids):
-            raise HubError("incomplete or rejected insert receipt")
+            raise HubError("incomplete or rejected insert receipt", rejected=receipt["rejected"])
         return receipt
 
     def patch(self, table, row_id, values, revision):
@@ -343,9 +351,14 @@ class Hub:
                 total += out["upserted"]
                 rejected += out.get("rejected", [])
                 if rejected:
-                    raise HubError(f"{table}: {len(rejected)} rejected, first: {rejected[0]}")
+                    raise HubError(
+                        f"{table}: {len(rejected)} rejected, first: {rejected[0]}",
+                        rejected=rejected,
+                    )
         if rejected:
-            raise HubError(f"{table}: {len(rejected)} rejected, first: {rejected[0]}")
+            raise HubError(
+                f"{table}: {len(rejected)} rejected, first: {rejected[0]}", rejected=rejected
+            )
         return {"upserted": total, "rejected": []}
 
     def derive(self, table: str, ids: list[str], col: str | None = None) -> dict:

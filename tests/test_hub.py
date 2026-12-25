@@ -416,3 +416,20 @@ def test_distinct_rows_cannot_hide_a_repeated_page_cursor(mode):
             h.query("songs", ["id"])
         else:
             h.pull_many("provenance", ["id"], "to_ref", ["a"], {"to_kind": "songs"})
+
+
+def test_a_rejected_write_names_the_rule_and_column_without_row_values():
+    def handler(request):
+        return httpx.Response(
+            200,
+            json={
+                "inserted": [],
+                "existing": [],
+                "rejected": [{"id": "a", "col": "detail", "rule": "type", "message": "secret"}],
+            },
+        )
+
+    hub = Hub("https://hub.test", "t", http=httpx.Client(transport=httpx.MockTransport(handler)))
+    with pytest.raises(HubError) as caught:
+        hub.insert_rows("provenance", [{"id": "a"}])
+    assert caught.value.diagnostic == {"category": "rejected", "rule": "type", "col": "detail"}
