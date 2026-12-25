@@ -379,6 +379,9 @@ def requeue_picked(settings: Settings, picks: dict[str, str], named: dict | None
             count += 1
         elif state and state.get("isrc") == pick and not state.get("picked") and named:
             _save(settings, key, state | {"picked": True, "added_track": named[capture_id]})
+            import structlog
+
+            structlog.get_logger().info("capture_replacement_named", capture_id=capture_id)
     return count
 
 
