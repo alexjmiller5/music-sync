@@ -618,7 +618,9 @@ R2 provisioning retains its `--field` interface and manifest order.
 Soma owns durable music identity and intended membership; Spotify is its playback
 projection. Missing known items require fresh market availability checks before
 being interpreted as user removals. Unknown/unavailable items retain membership
-and likes, and pause playlist content writes. Retained curation state carries
+and likes, and pause playlist content writes. A smart rule's `not_isrcs` is the owner's
+own exclusion: an unavailable song named there is removed by the rule and does not
+pause that playlist. Retained curation state carries
 availability holds between runs, so restored tracks can restore preserved intent.
 Smart snapshots are audited fresh once per UTC day. Same-ISRC replacements require
 fresh playable evidence plus consistent title, artists and known duration within

@@ -86,6 +86,15 @@ def plan(
         if selected:
             replacements[isrc] = selected
     holds = {(pid, isrc) for pid, isrc in live.raw.get("availability_holds", [])}
+    # A smart rule's `not_isrcs` is the owner's own exclusion: an unavailable song named
+    # there is removed by the rule instead of pausing its playlist.
+    excluded = {
+        (p.id, isrc.upper())
+        for p in mirror.playlists.values()
+        if p.kind == "smart"
+        for isrc in (p.rule or {}).get("not_isrcs", [])
+    }
+    holds -= excluded
     replacement_actions = [
         Action(
             "like",
@@ -141,7 +150,8 @@ def plan(
                     items.append(chosen)
                 holds.discard((pid, isrc))
         blocked = any(q == pid for q, _ in holds) or any(
-            it.playable is False or not it.isrc for it in items or []
+            (it.playable is False and (pid, (it.isrc or "").upper()) not in excluded) or not it.isrc
+            for it in items or []
         )
         if blocked:
             del replacement_actions[start:]
@@ -181,7 +191,12 @@ def plan(
     no_isrc: list[str] = []
     paused = {pid for pid, _ in live.raw.get("availability_holds", [])}
     paused.update(
-        p.id for p in live.playlists.values() if any(it.playable is False for it in p.items or [])
+        p.id
+        for p in live.playlists.values()
+        if any(
+            it.playable is False and (p.id, (it.isrc or "").upper()) not in excluded
+            for it in p.items or []
+        )
     )
     flags: list[str] = [
         f"{pid}: Spotify availability uncertain or unavailable; catalog membership retained and playlist writes paused"

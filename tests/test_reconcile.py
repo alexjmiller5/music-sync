@@ -1145,3 +1145,34 @@ def test_a_song_leaving_new_songs_records_when_it_left():
     left = {a.isrc: a.row.get("new_songs_left_at") for a in kinds(acts, "upsert_song")}
     assert left["C"] == gone[0].row["deleted_at"]
     assert left.get("A") is None
+
+
+def _unplayable_in_smart(rule):
+    m = base()
+    m.songs["D"] = song("D")
+    m.playlists["SM"].rule = rule
+    live = Live(
+        {
+            "CU": live_pl("CU", "mood list", [item("A")]),
+            "SM": live_pl("SM", "pop", [item("A"), item("B", playable=False)]),
+            "IN": live_pl("IN", "new songs", []),
+        },
+        {"A": item("A"), "B": item("B", playable=False), "D": item("D")},
+        {},
+    )
+    acts = [a for a in reconcile.plan(m, live, NOW) if a.playlist_id == "SM" or a.kind == "flag"]
+    return acts
+
+
+def test_unplayable_song_pauses_its_smart_playlist():
+    acts = _unplayable_in_smart({"v": 1, "deezer_genres_any": ["Pop"]})
+    assert not kinds(acts, "add_item") and not kinds(acts, "remove_item")
+    assert any("writes paused" in a.text for a in kinds(acts, "flag"))
+
+
+def test_rule_excluding_the_unplayable_song_drops_it_and_unpauses():
+    acts = _unplayable_in_smart({"v": 1, "deezer_genres_any": ["Pop"], "not_isrcs": ["b"]})
+    assert [a.isrc for a in kinds(acts, "remove_item")] == ["B"]
+    assert [a.isrc for a in kinds(acts, "delete_membership")] == ["B"]
+    assert [a.isrc for a in kinds(acts, "add_item")] == ["D"]
+    assert not any("SM" in a.text for a in kinds(acts, "flag"))
