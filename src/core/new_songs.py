@@ -1,9 +1,12 @@
 """New songs: the songs that most recently came your way, newest first. Pure.
 
-A song comes your way at the latest of its Shazam (shazam_last_at), its like
-(liked_at, while liked) and found_at (you found it yourself). Which songs New songs
-holds, and in what order, is decided by the view in playlist_members.sql; `came_at`
-is the same time for one song, used to place a delivery before the next sync.
+A song comes your way when you first say you want it: at its latest Shazam
+(shazam_last_at) or find (found_at: a hand-add, or the curated playlist add that
+brought it into the catalog), whichever is later. Only a song with neither stands at
+its like (liked_at, while liked): a like of a Shazamed or found song is Music Sync's
+own, made at delivery, or a later confirmation, and never moves it. Which songs New
+songs holds, and in what order, is decided by the view in playlist_members.sql;
+`came_at` is the same time for one song, used to place a delivery before the next sync.
 """
 
 import json
@@ -18,11 +21,13 @@ def came_at(song, curated_at: str | None = None) -> str | None:
     """`curated_at`: when the song first entered a curated playlist. A like after
     that is Music Sync liking a curated song (or the rollout's bulk like), not the
     song coming your way, so only a like before it counts."""
+    acts = [t for t in (song.shazam_last_at, song.found_at) if t]
+    if acts:
+        return max(acts, key=at)
     liked = song.liked_at if song.liked else None
     if liked and curated_at and at(curated_at) <= at(liked):
         liked = None
-    times = [song.shazam_last_at, liked, song.found_at]
-    return max((t for t in times if t), key=at, default=None)
+    return liked
 
 
 def edits(current: list[str], desired: list[str]) -> list[tuple]:

@@ -59,15 +59,16 @@ gone AS (
   GROUP BY ps.song_id
 ),
 song AS MATERIALIZED (
-  -- came: when the song last came your way, the latest of its Shazam, your own find
-  -- and its like. A like on or after the song entered a curated playlist does not count.
+  -- came: when you first said you want the song, the later of its latest Shazam and
+  -- your own find. Only a song with neither stands at its like, and a like on or after
+  -- the song entered a curated playlist does not count.
   SELECT s.id, s.liked, s.liked_at, s.first_year, s.deezer_genres, s.mb_tags, s.first_seen,
          s.spotify_ids, coalesce(s.new_songs_left_at, g.at) AS new_songs_left_at,
-         nullif(max(coalesce(julianday(s.shazam_last_at), 0),
-                    coalesce(julianday(s.found_at), 0),
-                    CASE WHEN s.liked = 1 AND s.liked_at IS NOT NULL
-                              AND (c.at IS NULL OR c.at > julianday(s.liked_at))
-                         THEN julianday(s.liked_at) ELSE 0 END), 0) AS came
+         coalesce(nullif(max(coalesce(julianday(s.shazam_last_at), 0),
+                             coalesce(julianday(s.found_at), 0)), 0),
+                  CASE WHEN s.liked = 1 AND s.liked_at IS NOT NULL
+                            AND (c.at IS NULL OR c.at > julianday(s.liked_at))
+                       THEN julianday(s.liked_at) END) AS came
   FROM songs s LEFT JOIN curated c ON c.song_id = s.id LEFT JOIN gone g ON g.song_id = s.id
   WHERE s.deleted_at IS NULL
 ),

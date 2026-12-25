@@ -321,9 +321,9 @@ runs in tests, locally, or on any future platform.
   rerun of the same package adopts that work without repeating it.
 - **New songs** (the one `inbox` playlist, `core/new_songs.py`) holds the
   `inbox_cap` (100) songs that most recently came your way, newest first. A song
-  comes your way at the latest of `shazam_last_at`, `liked_at` (while liked) and
-  `found_at`; likes and Shazams interleave by time, and unliking drops the like
-  time. Reconcile always reads the inbox and plans one `arrange_items` op: applied,
+  comes your way at the later of `shazam_last_at` and `found_at`; only a song with
+  neither stands at `liked_at` (while liked), so a like never moves a Shazamed or
+  found song and unliking drops only a like-only song. Reconcile always reads the inbox and plans one `arrange_items` op: applied,
   it re-reads the playlist and edits it into order (see Arrangements), so a resumed
   op simply continues.
   `found_at` is the songs you found yourself: Music Sync sets it to the Spotify add

@@ -631,6 +631,36 @@ def test_a_capture_lands_in_new_songs_at_its_listening_time(settings, capture_pa
     assert [i["item"]["id"] for i in sp.inbox_items] == ["n", "9", "o"]
 
 
+def test_a_shazam_of_a_liked_song_lands_at_its_listening_time_not_its_like(settings, capture_path):
+    newer = {
+        "added_at": "2026-09-08T00:00:00.000Z",
+        "item": track("n", "N", "a", isrc="USAAA2600001"),
+    }
+    older = {
+        "added_at": "2026-09-01T00:00:00.000Z",
+        "item": track("o", "O", "a", isrc="USAAA2600002"),
+    }
+    sp = FakeSpotify([track("9", "Heard", "A", isrc="GBBTV1101287")], inbox_items=[newer, older])
+    hub = FakeHub(
+        INBOX,
+        songs=[
+            {"id": "USAAA2600001", "liked": 0, "shazam_last_at": "2026-09-08T00:00:00.000Z"},
+            {"id": "USAAA2600002", "liked": 1, "liked_at": "2026-09-01T00:00:00.000Z"},
+            # Liked after it was heard: the like does not place it.
+            {"id": "GBBTV1101287", "liked": 1, "liked_at": "2026-09-09T00:00:00.000Z"},
+        ],
+    )
+    payload = {
+        "title": "Heard",
+        "artist": "A",
+        "capture_id": "00000000-0000-4000-8000-000000000009",
+        "recognized_at": "2026-09-05T00:00:00.000Z",
+    }
+    out = capture.capture(payload, sp, hub, settings, NOW, client_id="c")
+    assert out["ok"] and sp.positions == [1]
+    assert [i["item"]["id"] for i in sp.inbox_items] == ["n", "9", "o"]
+
+
 class PickHub(FakeHub):
     def __init__(self, rows):
         super().__init__(INBOX, songs=rows)

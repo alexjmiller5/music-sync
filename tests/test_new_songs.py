@@ -25,17 +25,33 @@ def held(songs, cap=10, curated_at=None, kind="inbox", rule=None):
     return rules.ranked(m, {}, inbox_cap=cap, routable=set(songs))["P"]
 
 
-def test_a_song_comes_your_way_at_its_latest_shazam_like_or_find():
+def test_a_song_comes_your_way_at_its_shazam_or_find_and_only_otherwise_at_its_like():
     assert new_songs.came_at(song("A")) is None
     assert new_songs.came_at(song("A", shazam_last_at=T2)) == T2
-    assert new_songs.came_at(song("A", liked=1, liked_at=T3, shazam_last_at=T2)) == T3
-    # An unliked song's old like time no longer counts.
-    assert new_songs.came_at(song("A", liked=0, liked_at=T3, shazam_last_at=T2)) == T2
+    assert new_songs.came_at(song("A", liked=1, liked_at=T3)) == T3
+    # A like never moves a Shazamed or found song: the like after a Shazam is Music
+    # Sync's own, made at delivery, and a later one only confirms the song.
+    assert new_songs.came_at(song("A", liked=1, liked_at=T3, shazam_last_at=T2)) == T2
+    assert new_songs.came_at(song("A", liked=1, liked_at=T3, found_at=T2)) == T2
+    # An unliked song's old like time does not count.
+    assert new_songs.came_at(song("A", liked=0, liked_at=T3)) is None
+    # A Shazam and a find interleave by time: a re-Shazam or a hand-add resurfaces it.
     assert new_songs.came_at(song("A", found_at=T4, shazam_last_at=T2)) == T4
+    assert new_songs.came_at(song("A", found_at=T1, shazam_last_at=T2)) == T2
     # Offsets compare by instant, not text.
     assert new_songs.came_at(
-        song("A", found_at="2026-10-03T22:00:00-04:00", liked=1, liked_at=T3)
+        song("A", found_at="2026-10-03T22:00:00-04:00", shazam_last_at=T3)
     ) == ("2026-10-03T22:00:00-04:00")
+
+
+def test_shazams_delivered_late_stand_in_listening_order_not_like_order():
+    # Heard A then B; both delivered later, B first, so A's automatic like is the later.
+    songs = {
+        "A": song("A", liked=1, liked_at=T4, shazam_last_at=T1),
+        "B": song("B", liked=1, liked_at=T3, shazam_last_at=T2),
+    }
+    assert held(songs) == ["B", "A"]
+    assert held(songs, kind="smart") == ["B", "A"]
 
 
 def test_ranking_interleaves_likes_and_shazams_newest_first_and_caps():
@@ -55,8 +71,15 @@ def test_a_song_removed_from_new_songs_stays_out_until_it_comes_your_way_again()
     songs = {"A": song("A", shazam_last_at=T2), "B": song("B", shazam_last_at=T1)}
     songs["A"].new_songs_left_at = T3
     assert held(songs) == ["B"]
-    songs["A"].liked, songs["A"].liked_at = 1, T4  # liked after it was removed
+    songs["A"].liked, songs["A"].liked_at = 1, T4  # a like does not bring a Shazam back
+    assert held(songs) == ["B"]
+    songs["A"].shazam_last_at = T4  # Shazamed again after it was removed
     assert held(songs) == ["A", "B"]
+    songs["C"] = song("C", liked=1, liked_at=T1)
+    songs["C"].new_songs_left_at = T2
+    assert held(songs) == ["A", "B"]
+    songs["C"].liked_at = T3  # a song you only liked comes back when liked again
+    assert held(songs) == ["A", "C", "B"]
 
 
 def apply(current, ops):
@@ -136,12 +159,13 @@ def test_history_finds_songs_you_first_added_to_a_curated_playlist_or_new_songs(
 def test_a_like_of_a_song_already_in_a_curated_playlist_is_not_when_it_came_your_way():
     # Music Sync likes curated songs itself (and the rollout liked them in bulk):
     # such a like is not a song coming your way; its curated add is.
-    s = song("A", liked=1, liked_at=T3, shazam_last_at=T1)
-    assert new_songs.came_at(s, curated_at=T2) == T1
+    s = song("A", liked=1, liked_at=T3)
+    assert new_songs.came_at(s, curated_at=T2) is None
     assert new_songs.came_at(s, curated_at=T4) == T3  # liked first, curated later
     assert new_songs.came_at(s) == T3
     songs = {"A": s, "B": song("B", shazam_last_at=T2)}
-    assert held(songs, curated_at={"A": T2}) == ["B", "A"]
+    assert held(songs, curated_at={"A": T2}) == ["B"]
+    assert held(songs, curated_at={"A": T4}) == ["A", "B"]
 
 
 def test_a_smart_playlist_orders_every_song_newest_first_untimed_last():

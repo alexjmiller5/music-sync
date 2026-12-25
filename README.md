@@ -85,9 +85,12 @@ Every song lives in soma with `liked` = whether it's hearted in Spotify.
 Playlists come in three kinds:
 
 - **inbox** - exactly one, `new songs`: the 100 songs that most recently came
-  your way, newest first. Each song's time is the latest of its Shazam, its like
-  (while liked) and the time you found it yourself (added a new song to a curated
-  playlist or to New songs, or an agent added it to the songs table). Removing one
+  your way, newest first. Each song's time is when you first said you want it: the later
+  of its latest Shazam and the time you found it yourself (added a new song to a curated
+  playlist or to New songs, or an agent added it to the songs table). Only a song with
+  neither stands at its like (while liked), so the automatic like of a Shazam delivered
+  late never reorders it. Shazaming a song again or adding it to New songs by hand
+  brings it back to the top; liking it does not. Removing one
   by hand keeps it out until it comes your way again; membership implies nothing
   else (not liked by being there). Songs that age out stay in the catalog with
   their capture history.

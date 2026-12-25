@@ -1,6 +1,7 @@
 """POST /capture: resolve a Shazam result on Spotify, add it to the inbox, record the edge."""
 
 import gzip
+from dataclasses import replace
 import json
 import re
 from uuid import uuid4
@@ -302,17 +303,27 @@ def capture(
             hub.push("songs", [{"id": isrc, "liked": 1, "liked_at": liked_at}])
             sorting.enqueue(settings, isrc, tr)
             return {"ok": True, "isrc": isrc, "skipped": "curated_like"}
-    heard = max(
-        (
-            t
-            for t in (
-                event.get("recognized_at") or event["received_at"],
-                known and new_songs.came_at(known, curated_at.get(isrc)),
+    if liked_at:
+        # A like moves only a song with no Shazam or find of its own (core/new_songs.py).
+        heard = (
+            known
+            and new_songs.came_at(
+                replace(known, liked=1, liked_at=liked_at), curated_at.get(isrc)
             )
-            if t
-        ),
-        key=new_songs.at,
-    )
+        ) or liked_at
+    else:
+        heard = max(
+            (
+                t
+                for t in (
+                    event.get("recognized_at") or event["received_at"],
+                    known and known.shazam_last_at,
+                    known and known.found_at,
+                )
+                if t
+            ),
+            key=new_songs.at,
+        )
     # Soma holds the facts: the song and its Shazam are saved before Spotify is asked
     # for anything, so a Spotify failure loses neither. Playlist membership follows the add.
     if liked_at and record_outcome and prior == "not_added":
