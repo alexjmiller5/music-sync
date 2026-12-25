@@ -307,9 +307,7 @@ def capture(
         # A like moves only a song with no Shazam or find of its own (core/new_songs.py).
         heard = (
             known
-            and new_songs.came_at(
-                replace(known, liked=1, liked_at=liked_at), curated_at.get(isrc)
-            )
+            and new_songs.came_at(replace(known, liked=1, liked_at=liked_at), curated_at.get(isrc))
         ) or liked_at
     else:
         heard = max(
