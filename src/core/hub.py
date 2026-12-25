@@ -239,6 +239,8 @@ class Hub:
             return {"inserted": [], "existing": [], "rejected": []}
         if len(rows) > 100:
             raise HubError("insert batch exceeds 100 rows")
+        stamp = _stamp()  # the hub requires the writer's clock, as in push
+        rows = [{"updated_at": stamp, **row} for row in rows]
         ids = [row["id"] for row in rows]
         if len(set(ids)) != len(ids) or any(set(row) != set(rows[0]) for row in rows):
             raise HubError("insert rows require unique IDs and identical columns")

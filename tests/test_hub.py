@@ -433,3 +433,18 @@ def test_a_rejected_write_names_the_rule_and_column_without_row_values():
     with pytest.raises(HubError) as caught:
         hub.insert_rows("provenance", [{"id": "a"}])
     assert caught.value.diagnostic == {"category": "rejected", "rule": "type", "col": "detail"}
+
+
+def test_insert_rows_stamps_a_row_that_carries_no_clock():
+    sent = []
+
+    def handler(request):
+        sent.append(json.loads(request.content))
+        return httpx.Response(200, json={"inserted": ["a"], "existing": [], "rejected": []})
+
+    hub = Hub("https://hub.test", "t", http=httpx.Client(transport=httpx.MockTransport(handler)))
+    hub.insert_rows("provenance", [{"id": "a"}])
+    assert sent[0]["rows"][0]["updated_at"].endswith("Z")
+    assert "updated_at" in sent[0]["columns"]
+    hub.insert_rows("provenance", [{"id": "a", "updated_at": "kept"}])
+    assert sent[1]["rows"][0]["updated_at"] == "kept"
