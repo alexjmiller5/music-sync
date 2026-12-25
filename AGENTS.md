@@ -334,6 +334,8 @@ runs in tests, locally, or on any future platform.
   rule `{"v": 1, "latest_arrivals": N}` (`just rules new-songs <id> <n>`), falling back
   to `inbox_cap`. A capture inserts at its listening-time position and trims
   by time; the next reconcile settles the exact order.
+- `artists_any` matches a song credited to any of the named artists, features
+  included, by exact name (the catalog holds artist names, not IDs).
 - Smart rules can combine exact MusicBrainz tags and curated playlist
   membership with the other `genre_any` alternatives. Rule-specific
   recording exclusions use `not_isrcs`. A Shazam rule can opt in to

@@ -351,3 +351,19 @@ def test_genre_rule_can_include_curated_seed_membership():
         "not_isrcs": ["a"],
     }
     assert rules.evaluate(mirror, IDS)["R"] == {"D", "E"}
+
+
+def test_artist_rule_matches_any_credit_by_exact_name():
+    mirror = make_mirror()
+    mirror.songs["A"].artists = ["Frank Sinatra"]
+    mirror.songs["B"].artists = ["Count Basie", "Frank Sinatra"]
+    mirror.songs["C"].artists = ["Frank Sinatra"]  # not liked
+    mirror.songs["D"].artists = ["Nancy Sinatra"]
+    mirror.playlists["R"].rule = {"v": 1, "artists_any": ["Frank Sinatra", "Nobody"]}
+    assert rules.evaluate(mirror, IDS)["R"] == {"A", "B"}
+    with pytest.raises(rules.RuleError):
+        rules.validate({"v": 1, "artists_any": []})
+    assert (
+        rules.describe({"v": 1, "artists_any": ["Frank Sinatra"]}, "d")
+        == "smart · by: Frank Sinatra · synced d"
+    )

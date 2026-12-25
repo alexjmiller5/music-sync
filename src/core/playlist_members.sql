@@ -62,7 +62,7 @@ song AS MATERIALIZED (
   -- came: when you first said you want the song, the later of its latest Shazam and
   -- your own find. Only a song with neither stands at its like, and a like on or after
   -- the song entered a curated playlist does not count.
-  SELECT s.id, s.liked, s.liked_at, s.first_year, s.deezer_genres, s.mb_tags, s.first_seen,
+  SELECT s.id, s.liked, s.liked_at, s.first_year, s.deezer_genres, s.mb_tags, s.artists, s.first_seen,
          s.spotify_ids, coalesce(s.new_songs_left_at, g.at) AS new_songs_left_at,
          coalesce(nullif(max(coalesce(julianday(s.shazam_last_at), 0),
                              coalesce(julianday(s.found_at), 0)), 0),
@@ -88,6 +88,9 @@ own AS MATERIALIZED (
          OR s.liked_at >= json_extract(r.r, '$.liked_after'))
     AND (json_extract(r.r, '$.not_isrcs') IS NULL
          OR upper(s.id) NOT IN (SELECT upper(value) FROM json_each(r.r, '$.not_isrcs')))
+    AND (json_extract(r.r, '$.artists_any') IS NULL
+         OR EXISTS (SELECT 1 FROM json_each(s.artists) a
+                    JOIN json_each(r.r, '$.artists_any') w ON w.value = a.value))
     AND (json_extract(r.r, '$.deezer_genres_any') IS NULL
          OR EXISTS (SELECT 1 FROM json_each(s.deezer_genres) g
                     JOIN json_each(r.r, '$.deezer_genres_any') w ON w.value = g.value))

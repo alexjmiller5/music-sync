@@ -29,6 +29,7 @@ KEYS = {
     "captured_by",
     "include_unliked",
     "not_isrcs",
+    "artists_any",
     "liked_after",
     "latest_likes",
     "latest_arrivals",
@@ -69,6 +70,7 @@ def validate(rule: dict) -> None:
         raise RuleError("include_unliked: boolean for a Shazam rule")
     for k in (
         "not_isrcs",
+        "artists_any",
         "deezer_genres_any",
         "mb_tags_any",
         "in_playlist_any",
@@ -164,6 +166,8 @@ def describe(rule: dict, synced: str, playlist_names: dict[str, str] | None = No
     ):
         if key in rule:
             seg.append(label + ", ".join((playlist_names or {}).get(pid, pid) for pid in rule[key]))
+    if "artists_any" in rule:
+        seg.append("by: " + ", ".join(rule["artists_any"]))
     if "deezer_genres_any" in rule:
         seg.append("genre: " + ", ".join(rule["deezer_genres_any"]))
     if "genre_any" in rule:
@@ -219,7 +223,7 @@ def load_sqlite(
     db.executescript("""
         CREATE TABLE playlists (id TEXT PRIMARY KEY, name TEXT, kind TEXT, rule TEXT, deleted_at TEXT);
         CREATE TABLE songs (id TEXT PRIMARY KEY, liked INT, liked_at TEXT, first_year INT,
-            deezer_genres TEXT, mb_tags TEXT, first_seen TEXT, spotify_ids TEXT,
+            deezer_genres TEXT, mb_tags TEXT, artists TEXT, first_seen TEXT, spotify_ids TEXT,
             shazam_last_at TEXT, found_at TEXT, new_songs_left_at TEXT, deleted_at TEXT);
         CREATE TABLE playlist_songs (id TEXT, playlist_id TEXT, song_id TEXT, added_at TEXT, deleted_at TEXT);
         CREATE TABLE provenance (to_kind TEXT, to_ref TEXT, rel TEXT, from_kind TEXT, deleted_at TEXT);
@@ -232,7 +236,7 @@ def load_sqlite(
         ],
     )
     db.executemany(
-        "INSERT INTO songs VALUES (?,?,?,?,?,?,?,?,?,?,?,NULL)",
+        "INSERT INTO songs VALUES (?,?,?,?,?,?,?,?,?,?,?,?,NULL)",
         [
             (
                 s.id,
@@ -241,6 +245,7 @@ def load_sqlite(
                 s.first_year,
                 json.dumps(s.deezer_genres),
                 json.dumps(s.mb_tags),
+                json.dumps(s.artists),
                 s.first_seen,
                 json.dumps(
                     s.spotify_ids if routable is None else ["routable"] * (s.id in routable)
