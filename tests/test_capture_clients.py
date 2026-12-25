@@ -992,3 +992,24 @@ def test_a_late_pick_spotify_refuses_is_tried_once(settings, objects):
     assert queued(objects) == [] and receipt(objects)["reason"] == "unavailable"
     assert capture_clients.requeue_picked(settings, {CAPTURE_ID: tasks.pick}) == 0
     assert capture_clients.requeue_picked(settings, {CAPTURE_ID: "USAAA2600010"}) == 1
+
+
+def test_a_pick_delivered_before_replacements_were_recorded_is_named_afterwards(settings, objects):
+    tasks = PickTasks()
+    later = exhaust(settings, tasks)
+    tasks.pick = "USAAA2600002"
+    capture_clients.requeue_picked(settings, {CAPTURE_ID: tasks.pick})
+    capture_clients.drain(settings, pick_step(settings, tasks), later, tasks=tasks)
+    key = capture_clients._receipt_key("client-id", CAPTURE_ID)
+    old = {k: v for k, v in receipt(objects).items() if k not in ("picked", "added_track")}
+    capture_clients._save(settings, key, old)
+    assert capture_clients.status(settings, "client-id", CAPTURE_ID)["replacement"] is None
+    named = {CAPTURE_ID: {"title": "Song (Live)", "artist": "Artist"}}
+    assert capture_clients.requeue_picked(settings, {CAPTURE_ID: "USAAA2600009"}, named) == 0
+    assert capture_clients.status(settings, "client-id", CAPTURE_ID)["replacement"] is None
+    assert capture_clients.requeue_picked(settings, {CAPTURE_ID: tasks.pick}, named) == 0
+    assert (
+        capture_clients.status(settings, "client-id", CAPTURE_ID)["replacement"]
+        == named[CAPTURE_ID]
+    )
+    assert queued(objects) == []

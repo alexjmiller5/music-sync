@@ -383,7 +383,8 @@ runs in tests, locally, or on any future platform.
   added ISRC is the pick's), which Cochlea shows. Each sync also calls
   `capture_clients.requeue_picked` with the songs rows naming a capture, so a version
   picked after the seven checks were used up is delivered too (each pick tried once,
-  `pick_checked`).
+  `pick_checked`), and a pick's receipt that lacks `picked` gets it and
+  the song's title and artist.
 - Recognition events (captures and imported history) each have a retained
   original and one create-only provenance row. An edge whose original is missing is
   skipped and logged (`recognition_original_missing`), never fatal to a delivery. The songs Shazam summary

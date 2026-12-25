@@ -469,11 +469,15 @@ def test_songs_naming_a_capture_requeue_it_and_a_failure_never_stops_the_sync(se
     from core.model import Song
 
     def song(capture):
-        return Song("I", 0, None, "2026-01-01", resolves_capture=capture)
+        return Song(
+            "I", 0, None, "2026-01-01", title="T", artists=["A", "B"], resolves_capture=capture
+        )
 
     m = Mirror({"USAAA2600002": song("cap-1"), "USAAA2600003": song(None)}, {}, {}, [], set())
     requeue = mocker.patch("core.run.capture_clients.requeue_picked", return_value=1)
     run.requeue_picked(settings, m)
-    requeue.assert_called_once_with(settings, {"cap-1": "USAAA2600002"})
+    requeue.assert_called_once_with(
+        settings, {"cap-1": "USAAA2600002"}, {"cap-1": {"title": "T", "artist": "A, B"}}
+    )
     requeue.side_effect = RuntimeError("storage down")
     run.requeue_picked(settings, m)

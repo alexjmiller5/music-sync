@@ -357,9 +357,10 @@ def view(state: dict) -> dict:
     }
 
 
-def requeue_picked(settings: Settings, picks: dict[str, str]) -> int:
+def requeue_picked(settings: Settings, picks: dict[str, str], named: dict | None = None) -> int:
     """Queue given-up captures a version has since been picked for (`picks`: capture ID
-    -> the pick's ISRC, from the songs rows naming a capture); each pick once."""
+    -> the pick's ISRC, from the songs rows naming a capture); each pick once. A pick
+    added before replacements were recorded gets its `named` title and artist."""
     # shortcut: lists every receipt per call; index by capture ID if receipts reach tens of thousands.
     count = 0
     for key in archive.keys(settings, RECEIPTS_PREFIX + "/") if picks else []:
@@ -376,6 +377,8 @@ def requeue_picked(settings: Settings, picks: dict[str, str]) -> int:
         ):
             archive.put(settings, _queue_key(client_id, capture_id), gzip.compress(b"{}"))
             count += 1
+        elif state and state.get("isrc") == pick and not state.get("picked") and named:
+            _save(settings, key, state | {"picked": True, "added_track": named[capture_id]})
     return count
 
 

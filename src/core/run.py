@@ -41,8 +41,15 @@ def _unchanged(action: Action, m: Mirror) -> bool:
 def requeue_picked(settings: Settings, m: Mirror) -> None:
     """A version picked after its capture's search was given up is still delivered."""
     try:
-        picks = {s.resolves_capture: isrc for isrc, s in m.songs.items() if s.resolves_capture}
-        if count := capture_clients.requeue_picked(settings, picks):
+        picked = {
+            s.resolves_capture: (isrc, s) for isrc, s in m.songs.items() if s.resolves_capture
+        }
+        picks = {capture: isrc for capture, (isrc, _) in picked.items()}
+        named = {
+            capture: {"title": s.title, "artist": ", ".join(s.artists)}
+            for capture, (_, s) in picked.items()
+        }
+        if count := capture_clients.requeue_picked(settings, picks, named):
             log.info("picked_captures_requeued", count=count)
     except Exception as exc:  # never worth failing a sync for
         log.error("picked_requeue_failed", error_type=type(exc).__name__)
