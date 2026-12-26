@@ -15,14 +15,11 @@ STAMP = "2026-12-26T08:00:00.000Z"
 class FakeHub:
     def __init__(self, rows=()):
         self.rows = {r["id"]: dict(r) for r in rows}
-        self.songs, self.queries, self.fail, self.budget = [], 0, False, None
+        self.queries, self.fail, self.budget = 0, False, None
 
     def push(self, table, rows):
         if self.budget and len(rows) > self.budget:
             raise HubError("too much", rejected=[{"rule": "write-budget", "col": None}])
-        if table == "songs":
-            self.songs += rows
-            return
         if self.fail:
             raise HubError("down", status=503)
         for row in rows:
@@ -47,13 +44,9 @@ def member(pid, isrc, deleted_at=None, added_at="2026-01-01T00:00:00.000Z"):
     }
 
 
-def mirror(kinds, deleted=(), songs=("A", "B", "C", "OLD")):
+def mirror(kinds):
     return SimpleNamespace(
-        playlists={pid: SimpleNamespace(id=pid, kind=kind) for pid, kind in kinds.items()},
-        songs={i: SimpleNamespace(new_songs_left_at=None) for i in songs},
-        deleted_memberships=[
-            SimpleNamespace(playlist_id=pid, isrc=isrc, deleted_at=at) for pid, isrc, at in deleted
-        ],
+        playlists={pid: SimpleNamespace(id=pid, kind=kind) for pid, kind in kinds.items()}
     )
 
 
@@ -95,22 +88,6 @@ def test_the_first_sync_takes_ruled_rows_over_and_retires_them_in_soma(synced, s
     }
     assert hub.live() == ["C:A"], "only the hand-made playlist keeps rows in Soma"
     assert hub.rows["S:A"]["deleted_at"] == STAMP and state["retiring"] == []
-
-
-def test_the_first_sync_records_when_a_song_left_new_songs(settings):
-    hub = FakeHub([member("IN", "B")])
-    routed = shown.route(settings, hub)
-    routed.shown(list(hub.rows.values()))
-    m = mirror(KINDS, deleted=[("IN", "OLD", "2026-03-01T00:00:00.000Z"), ("IN", "OLD", STAMP)])
-    m.songs["A"].new_songs_left_at = "kept"
-    m.deleted_memberships.append(SimpleNamespace(playlist_id="IN", isrc="A", deleted_at=STAMP))
-    m.deleted_memberships.append(SimpleNamespace(playlist_id="S", isrc="C", deleted_at=STAMP))
-    shown.adopt(settings, routed, m, STAMP)
-    assert hub.songs == [{"id": "OLD", "new_songs_left_at": STAMP}]
-    assert m.songs["OLD"].new_songs_left_at == STAMP
-    hub.songs.clear()
-    shown.adopt(settings, routed, m, STAMP)
-    assert hub.songs == [], "only the first sync does this"
 
 
 def test_ruled_writes_stay_out_of_soma_and_hand_made_ones_go_there(synced, settings):
@@ -221,9 +198,7 @@ def test_a_batch_soma_finds_too_costly_is_sent_in_halves(settings):
     hub.budget = 2
     routed = shown.route(settings, hub)
     routed.shown(list(hub.rows.values()))
-    m = mirror(KINDS, deleted=[("IN", i, STAMP) for i in "ABC"])
-    shown.adopt(settings, routed, m, STAMP)
-    assert sorted(r["id"] for r in hub.songs) == ["A", "B", "C"]
+    shown.adopt(settings, routed, mirror(KINDS), STAMP)
     assert hub.live() == [] and stored(settings)["retiring"] == []
 
 

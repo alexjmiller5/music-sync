@@ -451,6 +451,10 @@ def test_smart_materialization_and_description():
         "spotify:track:tB"
     ]
     assert not kinds(acts, "set_description")  # rule unchanged: no daily rewrite
+    m.playlists["SM"].rule = {"v": 1, "deezer_genres_any": ["Rap/Hip Hop"]}
+    live.playlists["SM"].description = "smart · genre: Rap&#x2F;Hip Hop · synced 2026-09-01"
+    acts = reconcile.plan(m, live, NOW, today="2026-09-08")
+    assert not kinds(acts, "set_description")  # Spotify hands descriptions back HTML-escaped
     m.playlists["SM"].rule = {"v": 1, "deezer_genres_any": ["Pop"], "first_year": {"lt": 2020}}
     acts = reconcile.plan(m, live, NOW, today="2026-09-08")
     assert (

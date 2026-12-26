@@ -146,24 +146,7 @@ def adopt(settings, hub: Routed, mirror, stamp: str) -> None:
     ruled gets its rows back in Soma first."""
     kinds = {p.id: p.kind for p in mirror.playlists.values()}
     ruled = sorted(pid for pid, kind in kinds.items() if kind in KINDS)
-    state = hub._state()
-    if state is None:
-        # shortcut: one-time, songs whose leaving New songs only a removed row recorded
-        # get the fact itself; delete this block once every workspace has a store.
-        inbox, left = {pid for pid, kind in kinds.items() if kind == "inbox"}, {}
-        for gone in mirror.deleted_memberships:
-            if gone.playlist_id in inbox and gone.isrc in mirror.songs:
-                left[gone.isrc] = max(left.get(gone.isrc, ""), gone.deleted_at)
-        rows = [
-            {"id": isrc, "new_songs_left_at": at}
-            for isrc, at in sorted(left.items())
-            if not mirror.songs[isrc].new_songs_left_at
-        ]
-        for start in range(0, len(rows), CHUNK):
-            _push(hub._hub, "songs", rows[start : start + CHUNK])
-        for row in rows:
-            mirror.songs[row["id"]].new_songs_left_at = row["new_songs_left_at"]
-        state = {"ruled": [], "rows": {}, "retiring": []}
+    state = hub._state() or {"ruled": [], "rows": {}, "retiring": []}
     back = [
         _hub_row(i, r)
         for i, r in state["rows"].items()

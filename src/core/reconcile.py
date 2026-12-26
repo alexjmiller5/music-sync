@@ -1,6 +1,7 @@
 """Pure reconcile: (mirror, live) -> ordered actions. No I/O. Spec section 5.3."""
 
 import dataclasses
+import html
 from datetime import datetime, timezone
 
 from core import covers, metadata, playback, rules
@@ -43,7 +44,8 @@ def _earliest(known: str | None, observed: str) -> str:
 
 
 def _strip_synced(desc: str | None) -> str:
-    return (desc or "").split(" · synced ")[0]
+    # Spotify hands a description back HTML-escaped ("/" as "&#x2F;").
+    return html.unescape(desc or "").split(" · synced ")[0]
 
 
 def plan(
