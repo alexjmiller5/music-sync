@@ -204,7 +204,7 @@ def test_unknown_and_unverified_alias_never_trigger_relink(availability):
     it = item("A", "actual", playable=availability)
     acts = reconcile.plan(m, Live({"CU": live_pl("CU", "curated", [it])}, {"A": it}, {}), NOW)
     assert not kinds(acts, "add_item") and not kinds(acts, "remove_item")
-    assert bool(kinds(acts, "flag")) is (availability is False)
+    assert not kinds(acts, "flag")
 
 
 @pytest.mark.parametrize("market, expected", [("US", []), ("GB", [])])
@@ -463,7 +463,7 @@ def test_smart_materialization_and_description():
     )
 
 
-def test_unplayable_requires_review():
+def test_unplayable_songs_in_a_hand_made_playlist_are_left_alone():
     m = base()
     m.songs["A"].spotify_ids = ["tA2", "tA"]
     m.songs["B"].spotify_playable = 0
@@ -481,7 +481,7 @@ def test_unplayable_requires_review():
     acts = reconcile.plan(m, live, NOW)
     assert not [a for a in kinds(acts, "remove_item") if a.playlist_id == "CU"]
     assert not [a for a in kinds(acts, "add_item") if a.playlist_id == "CU"]
-    assert any(a.kind == "flag" and "B" in a.text for a in acts)
+    assert not kinds(acts, "delete_membership") and not kinds(acts, "flag")
 
 
 def test_duplicate_isrc_requires_keeper_review():
@@ -1167,13 +1167,50 @@ def _unplayable_in_smart(rule):
     return acts
 
 
-def test_unplayable_song_pauses_its_smart_playlist():
+def test_an_unplayable_song_stays_put_and_its_smart_playlist_keeps_moving():
     acts = _unplayable_in_smart({"v": 1, "deezer_genres_any": ["Pop"]})
-    assert not kinds(acts, "add_item") and not kinds(acts, "remove_item")
-    assert any("writes paused" in a.text for a in kinds(acts, "flag"))
+    assert [a.isrc for a in kinds(acts, "add_item")] == ["D"]
+    assert not kinds(acts, "remove_item") and not kinds(acts, "delete_membership")
+    assert not kinds(acts, "flag"), "Soma keeps the song; nothing asks for a decision"
 
 
-def test_rule_excluding_the_unplayable_song_drops_it_and_unpauses():
+def _missing_and_unplayable(kind, wanted=True):
+    """B left the playlist in Spotify and is not playable there: Spotify's doing."""
+    m = base()
+    m.songs["D"] = song("D")
+    m.memberships[("SM", "B")] = Membership("SM", "B", "tB", T0)
+    m.memberships[("CU", "B")] = Membership("CU", "B", "tB", T0)
+    m.songs["B"].liked = int(wanted)
+    live = Live(
+        {
+            "CU": live_pl("CU", "mood list", [item("A")]),
+            "SM": live_pl("SM", "pop", [item("A")]),
+            "IN": live_pl("IN", "new songs", []),
+        },
+        {"A": item("A"), "D": item("D"), **({"B": item("B")} if wanted else {})},
+        {},
+    )
+    live.raw["availability_holds"] = [["SM", "B"], ["CU", "B"]]
+    return [a for a in reconcile.plan(m, live, NOW) if a.playlist_id == kind or a.kind == "flag"]
+
+
+def test_a_song_spotify_dropped_is_kept_in_soma_and_never_added_while_unplayable():
+    acts = _missing_and_unplayable("SM")
+    assert [a.isrc for a in kinds(acts, "add_item")] == ["D"], "the rest of the list moves"
+    assert not kinds(acts, "delete_membership") and not kinds(acts, "flag")
+
+
+def test_a_hand_made_playlist_keeps_a_song_spotify_dropped():
+    acts = _missing_and_unplayable("CU")
+    assert not kinds(acts, "delete_membership") and not kinds(acts, "flag")
+
+
+def test_a_dropped_song_the_rule_no_longer_wants_is_forgotten():
+    acts = _missing_and_unplayable("SM", wanted=False)
+    assert [a.isrc for a in kinds(acts, "delete_membership")] == ["B"]
+
+
+def test_rule_excluding_the_unplayable_song_drops_it():
     acts = _unplayable_in_smart({"v": 1, "deezer_genres_any": ["Pop"], "not_isrcs": ["b"]})
     assert [a.isrc for a in kinds(acts, "remove_item")] == ["B"]
     assert [a.isrc for a in kinds(acts, "delete_membership")] == ["B"]

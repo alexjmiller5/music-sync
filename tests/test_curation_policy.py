@@ -130,14 +130,14 @@ def test_new_unclassified_playlist_does_not_auto_like(settings, archive_store):
 
 
 @pytest.mark.parametrize("items", [[raw(), raw()], [raw(playable=False)]])
-def test_curated_duplicate_or_unplayable_alias_requires_review(settings, archive_store, items):
+def test_curated_duplicate_or_unplayable_alias_is_left_in_place(settings, archive_store, items):
     hub, sp = Store(), Spotify(items=items)
     sp.liked = [raw(tid="replacement")]
     hub.tables["songs"][A]["spotify_ids"].append("replacement")
     out = execute(settings, sp, hub)
     assert not out.errors
     assert sp.calls == [] and sp.items == items
-    assert out.flags
+    assert bool(out.flags) is (len(items) == 2), "only the duplicate asks for a decision"
 
 
 @pytest.mark.parametrize("writes", [False, True])

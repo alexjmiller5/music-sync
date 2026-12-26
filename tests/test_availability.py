@@ -86,7 +86,7 @@ def test_missing_unavailable_recording_preserves_likes_metadata_and_membership(
     assert _curated(m, live) == {("P", ISRC)}
     assert not [a for a in actions if a.kind == "delete_membership"]
     assert not [a for a in actions if a.kind == "upsert_song" and a.row.get("liked") == 0]
-    assert any(a.kind == "flag" and "availability" in a.text.lower() for a in actions)
+    assert not [a for a in actions if a.kind == "flag"], "Soma keeps it; nothing to decide"
     assert m.songs[ISRC].title == "Song" and m.songs[ISRC].first_seen == STAMP
     # The retained raw observation reproduces the safety decision without another API read.
     replay = mirror.live_from_raw(live.raw, "owner", m)
@@ -235,7 +235,7 @@ def test_alias_replacement_preserves_playlist_position_and_uses_actual_prewrite_
     assert arrangements[-1].current == ["spotify:track:old", "spotify:track:other"]
 
 
-def test_another_held_item_prevents_partial_alias_catalog_update():
+def test_another_unplayable_item_does_not_stop_a_verified_replacement():
     from core.model import Live, LivePlaylist
 
     m = catalog()
@@ -247,11 +247,12 @@ def test_another_held_item_prevents_partial_alias_catalog_update():
         {"replacement_candidates": [{"item": track(True, "new"), "added_at": STAMP}]},
     )
     actions = reconcile.plan(m, live, datetime.now(timezone.utc), market="US")
-    assert not any(a.kind in ("add_item", "remove_item", "arrange_items") for a in actions)
-    assert not any(
-        a.kind == "upsert_membership" and a.isrc == ISRC and a.row["spotify_track_id"] == "new"
-        for a in actions
-    )
+    assert [a.uri for a in actions if a.kind == "add_item"] == ["spotify:track:new"]
+    assert [a.uri for a in actions if a.kind == "remove_item"] == ["spotify:track:old"]
+    assert [a for a in actions if a.kind == "arrange_items"][-1].uris == [
+        "spotify:track:new",
+        "spotify:track:other",
+    ], "the other unplayable song keeps its place"
 
 
 def test_retired_alias_does_not_prevent_unliking_a_playable_recording():

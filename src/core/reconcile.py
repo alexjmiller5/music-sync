@@ -151,11 +151,7 @@ def plan(
                 else:
                     items.append(chosen)
                 holds.discard((pid, isrc))
-        blocked = any(q == pid for q, _ in holds) or any(
-            (it.playable is False and (pid, (it.isrc or "").upper()) not in excluded) or not it.isrc
-            for it in items or []
-        )
-        if blocked:
+        if any(not it.isrc for it in items or []):
             del replacement_actions[start:]
             holds.update(prior_holds)
             items = playlist.items
@@ -191,19 +187,11 @@ def plan(
     liked_now = set(live.liked)
     liked_before = {s.id for s in mirror.songs.values() if s.liked}
     no_isrc: list[str] = []
-    paused = {pid for pid, _ in live.raw.get("availability_holds", [])}
-    paused.update(
-        p.id
-        for p in live.playlists.values()
-        if any(
-            it.playable is False and (p.id, (it.isrc or "").upper()) not in excluded
-            for it in p.items or []
-        )
-    )
-    flags: list[str] = [
-        f"{pid}: Spotify availability uncertain or unavailable; catalog membership retained and playlist writes paused"
-        for pid in sorted(paused)
-    ]
+    # Soma is the source: a song Spotify cannot play keeps its place in the catalog and
+    # simply is not added there, song by song (`holds`). Only a playback preference
+    # that cannot be honoured pauses a whole playlist.
+    paused: set[str] = set()
+    flags: list[str] = []
     rule_flags: list[str] = []
     observed = metadata.observations(live)
     evidence = metadata.evidence_by_song(mirror)
@@ -456,7 +444,8 @@ def plan(
         names,
         rule_errors,
         inbox_cap=inbox_cap,
-        routable={isrc for isrc in view.songs if isrc in in_inbox or routing_uri(isrc)},
+        routable={isrc for isrc in view.songs if isrc in in_inbox or routing_uri(isrc)}
+        - {isrc for pid, isrc in holds if pid in inbox_ids},
     )
     for pid in inbox_ids - paused:
         lp = live.playlists.get(pid)
@@ -569,6 +558,8 @@ def plan(
         projected_albums = {pair.preferred_isrc: pair for pair in preferences}
         want = want - projected_sources.keys()
         for isrc in sorted(want - have):
+            if (pid, isrc) in holds:
+                continue  # Spotify dropped it and cannot play it; the audit brings it back
             pair = projected_albums.get(isrc)
             uri = f"spotify:track:{pair.preferred_track_id}" if pair else routing_uri(isrc)
             if not uri:
@@ -651,12 +642,6 @@ def plan(
         text = rules.describe(p.rule, today, {p.id: p.name for p in view.playlists.values()})
         if _strip_synced(text) != _strip_synced(lp.description):
             acts.append(Action("set_description", playlist_id=pid, text=text))
-
-    # Replacing a recording alias requires review, even with positive availability.
-    # A playable alternative is evidence for that review, never keeper approval.
-    for (pid, isrc), it in actual.items():
-        if it.playable is False and pid not in inbox_ids:
-            flags.append(f"{pid}: {isrc} unplayable; replacement requires review")
 
     # ephemeral expiry (rule 10)
     expired_ids: set[str] = set()
@@ -749,7 +734,12 @@ def plan(
         }
         already = {a.row["id"] for a in acts if a.kind == "delete_membership"}
         for isrc in sorted(gone):
-            if lp.id not in paused and f"{lp.id}:{isrc}" not in already:
+            # What Spotify dropped is not the owner's removal: the playlist keeps it, a
+            # smart one for as long as its rule still wants it.
+            kept = (lp.id, isrc) in holds and (
+                kind_of[lp.id] != "smart" or isrc in desired.get(lp.id, ())
+            )
+            if lp.id not in paused and not kept and f"{lp.id}:{isrc}" not in already:
                 acts.append(
                     Action(
                         "delete_membership",
@@ -837,13 +827,7 @@ def observe(
     )
     stamp = _iso(now)
     holds = {(pid, isrc) for pid, isrc in live.raw.get("availability_holds", [])}
-    acts = [
-        Action(
-            "flag",
-            text=f"{pid}: Spotify availability uncertain or unavailable; catalog membership retained",
-        )
-        for pid in sorted({pid for pid, _ in holds})
-    ]
+    acts = []
     seen = dict(live.liked)
     sources = {isrc: ("like", "liked") for isrc in live.liked}
     for lp in live.playlists.values():
