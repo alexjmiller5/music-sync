@@ -197,4 +197,8 @@ def adopt(settings, hub: Routed, mirror, stamp: str) -> None:
                 lambda state: {**state, "retiring": sorted(set(state["retiring"]) - set(done))},
             )
     except (HubError, httpx.HTTPError) as exc:  # the rest is retired by the next sync
-        structlog.get_logger().warning("ruled_rows_retire_deferred", error_type=type(exc).__name__)
+        structlog.get_logger().warning(
+            "ruled_rows_retire_deferred",
+            error_type=type(exc).__name__,
+            **getattr(exc, "diagnostic", {}),
+        )
