@@ -118,7 +118,10 @@ def _run(dry_run: bool, workspace: str = "default", scheduled: bool = False) -> 
             failure = f"{service} HTTP {exc.response.status_code}"
         errors = [f"reconcile stopped before applying anything: {failure}"]
         structlog.get_logger().error(
-            "reconcile_failed", error_type=type(exc).__name__, failure=failure
+            "reconcile_failed",
+            error_type=type(exc).__name__,
+            failure=failure,
+            **getattr(exc, "diagnostic", {}),  # names and categories only (core/hub.py)
         )
         if not dry_run:
             _flag_quietly(settings, [], errors)
