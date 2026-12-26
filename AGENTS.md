@@ -450,6 +450,32 @@ runs in tests, locally, or on any future platform.
   Follow `docs/observed-metadata-rollout.md` with deployment/capture downtime
   approval, preserve historical provenance options and leave cron disabled.
 
+## Alerts
+
+- **Healthchecks.io carries every alert** (`core/alerts.py`): one check per kind of
+  failure, in the Music Sync project of the owner's second Healthchecks account, emailing
+  both of the owner's addresses when a check goes down and when it clears. Code notes
+  what it saw with `alerts.ok(name)` / `alerts.fail(name, detail)`; the last step of each
+  lane calls `alerts.flush`, which pings. A check goes down after `after` consecutive
+  failing runs and the `/fail` ping's body is the check's `fix` text plus the detail, so
+  the email says what broke, what still works and what to do. Details carry names and
+  categories only: never payloads, row values, exception messages or credentials.
+- Checks: `live` (the every-minute job ran clean; silence for 15 minutes also trips it),
+  `sync` (the owner's hourly sync finished without errors), `signin` (Spotify refused the
+  web cookies), `web` (web-route fallbacks), `soma` (a refused or failed hub write in the
+  live lane), `capture` (a Shazam delivery failing), `compare` (once a UTC day the newest
+  likes are read through both Spotify routes and must agree, read twice before reporting)
+  and `spogo` (once a week, a new release of the tool the web route was ported from).
+  `live`, `sync`, `compare` and `spogo` are pinged on every good run; the others only
+  when they recover, plus an hourly keepalive from the sync while they are not failing.
+- Streaks and the daily and weekly marks live in `music-sync/alerts.json.gz`. Alerting
+  never raises into the work it watches, and with `HEALTHCHECKS` unset it does nothing.
+- `HEALTHCHECKS` (ENV item) is JSON of check name to ping URL. A new or changed check:
+  edit `CHECKS`, run `scripts/healthchecks.py` with the project's read-write API key
+  (operator vault, never CI or runtime) and store its output in the ENV item.
+- A fix never starts itself. Sign-in, capture `no_match` and sync flags keep their Soma
+  tasks as well.
+
 ## Workspaces (multi-user ready, no user database)
 
 - `default` is the operator's own workspace, configured entirely by env
@@ -507,6 +533,7 @@ src/core/
   quota.py                    Spotify limits per endpoint group, daily request counts
   spotify_cache.py            what Spotify last returned; reads only what changed
   outbox.py                   provenance rows waiting for the hub
+  alerts.py                   Healthchecks.io checks: what each means, when it pings
   curation.py                 liked/curated transitions, auto-like intent, unlike exceptions
   history.py                  occurrence evidence for changed playlist contents
   recognition.py              recognition events and the songs Shazam summary
@@ -528,6 +555,7 @@ scripts/
   preview.py                  read-only dry-run receipt (local or `--remote`, optional `--package`)
   rollout.py                  observe / package build+apply / recognition import (receipts stay private)
   capture_clients.py          capture client issue/revoke (`just clients ...`)
+  healthchecks.py             create or update the Healthchecks.io checks from core/alerts.py
   backfill_derive.py          enrichment backfill through the hub derivation API
   followed_artists.py         read-only followed-artist receipt
 tests/                        pytest

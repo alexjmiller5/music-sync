@@ -13,7 +13,7 @@ from uuid import UUID, uuid4
 
 import httpx
 
-from core import archive, quota, recognition
+from core import alerts, archive, quota, recognition
 from core.config import Settings
 
 CLIENTS_KEY = "music-sync/capture-clients.json.gz"
@@ -221,6 +221,7 @@ def deliver(
                 if state.get("received_at")
                 else None
             )
+            alerts.ok("capture")
             structlog.get_logger().info(
                 "capture_spotify_confirmed",
                 delivery_seconds=round(time.monotonic() - started, 3),
@@ -603,6 +604,19 @@ def _drain_one(
             route=getattr(cause, "route", None),
             overloaded="D1 DB is overloaded" in str(cause),
             spotify_outcome=getattr(exc, "outcome", None),
+        )
+        alerts.fail(
+            "capture",
+            " ".join(
+                f"{k}={v}"
+                for k, v in {
+                    "error": type(cause).__name__,
+                    "service": service,
+                    "status": response.status_code if response is not None else None,
+                    **getattr(cause, "diagnostic", {}),
+                }.items()
+                if v is not None
+            ),
         )
         wait, _ = _retry_after(cause)
         retry_at = defer_spotify(settings, cause, now)

@@ -375,3 +375,22 @@ def test_session_reads_the_published_code_secret_first(web):
     web.fail["github.com"] = httpx.Response(200, json={"59": [1], "62": [2, 3]})
     session = WebSession("dc", "dev", httpx.Client(transport=httpx.MockTransport(web)))
     assert session._secret() == (62, [2, 3])
+
+
+def test_the_route_notes_what_the_alerts_need(configured, web):
+    from core import alerts
+
+    client(configured, web).get_recent_likes("US")
+    assert alerts._noted == {"web": None, "signin": None}
+    web.fail["pathfinder"] = httpx.Response(400)
+    client(configured, web).get_recent_likes("US")
+    assert alerts._noted["web"] == "HTTP 400 (read)"
+    alerts._noted.clear()
+    web.fail = {
+        "open.spotify.com/api/token": httpx.Response(
+            200, json={"isAnonymous": True, "accessToken": "x"}
+        )
+    }
+    archive.delete(configured, SESSION_KEY)
+    client(configured, web).get_recent_likes("US")
+    assert alerts._noted == {"signin": "the Spotify browser session has ended (read)"}

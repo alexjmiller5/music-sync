@@ -1497,3 +1497,38 @@ def test_the_live_lane_delivers_then_polls_on_the_tick_then_sorts(settings, monk
     monkeypatch.setattr(sorting, "drain", lambda *a: order.append("sort") or {"sorted": 1})
     app.capture_drain.get_raw_f()(poll_at)
     assert order == ["captures", *([poll_at] if poll_at else []), "sort"]
+
+
+def test_a_refused_soma_write_and_any_other_failure_reach_different_alerts():
+    from core import alerts
+    from core.hub import HubError
+
+    rejected = [{"id": "x", "col": "updated_at", "rule": "required", "message": "row text"}]
+    app._note_failure(HubError("refused", rejected=rejected), "likes")
+    app._note_failure(ValueError("secret text"), "sorting")
+    assert alerts._noted == {
+        "soma": "likes: category=rejected rule=required col=updated_at",
+        "live": "sorting: ValueError",
+    }
+
+
+def test_a_scheduled_sync_reports_its_outcome_and_a_skipped_one_reports_nothing(
+    settings, monkeypatch
+):
+    from core import alerts, config
+
+    flushed = []
+    monkeypatch.setattr(config, "Settings", lambda: settings)
+
+    def flush(s, keepalive=False):
+        flushed.append(dict(alerts._noted))
+        alerts._noted.clear()
+
+    monkeypatch.setattr(alerts, "flush", flush)
+    app._alert_sync({"skipped": "not due"})
+    app._alert_sync(None)
+    assert flushed == []
+    app._alert_sync({"errors": ["reconcile stopped before applying anything: Soma HTTP 500"]})
+    app._alert_sync({"errors": [], "summary": "ok"})
+    assert flushed[0] == {"sync": "reconcile stopped before applying anything: Soma HTTP 500"}
+    assert flushed[1]["sync"] is None

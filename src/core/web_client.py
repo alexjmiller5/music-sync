@@ -14,7 +14,7 @@ from datetime import datetime, timedelta, timezone
 import httpx
 import structlog
 
-from core import archive, quota
+from core import alerts, archive, quota
 from core.config import Settings
 from core.spotify_client import SpotifyClient
 from core.web_session import NotSent, SessionError, WebSession
@@ -116,11 +116,16 @@ class WebClient(SpotifyClient):
             self._open = quota.web_open(self._s, datetime.now(timezone.utc))
         if not self._open:
             return official()
+        check = "web"
         try:
-            return web()
+            result = web()
+            alerts.ok("web")
+            alerts.ok("signin")
+            return result
         except NotSent as exc:
             if isinstance(exc, SessionError):
                 self._close(RETRY, exc.ended)
+                check = "signin" if exc.ended else "web"
             reason = str(exc)
         except httpx.HTTPStatusError as exc:
             status = exc.response.status_code
@@ -135,6 +140,7 @@ class WebClient(SpotifyClient):
                 raise
             reason = type(exc).__name__
         log.warning("spotify_web_fallback", reason=reason, write=write)
+        alerts.fail(check, f"{reason} ({'write' if write else 'read'})")
         return official()
 
     def _close(self, seconds: int, ended: bool = False) -> None:

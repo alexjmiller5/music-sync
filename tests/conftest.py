@@ -51,3 +51,11 @@ def no_external_sockets(monkeypatch):
         return original(sock, address)
 
     monkeypatch.setattr(socket.socket, "connect", connect)
+
+
+@pytest.fixture(autouse=True)
+def no_leftover_alert_notes():
+    """Alert notes are process-wide; each test starts with none."""
+    from core import alerts
+
+    alerts._noted.clear()

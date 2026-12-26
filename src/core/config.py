@@ -72,6 +72,8 @@ class Settings(BaseSettings):
     flags_task_config: dict | None = None
     # Soma task binding for "Reconcile capture" tasks; falls back to flags_task_config.
     capture_task_config: dict | None = None
+    # Healthchecks.io ping URL per check name in core/alerts.py; empty = no alerts.
+    healthchecks: dict | None = None
 
     @field_validator("shazam_auto_like_since")
     @classmethod

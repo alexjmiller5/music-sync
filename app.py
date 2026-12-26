@@ -192,10 +192,47 @@ def worker(operation: str, body: dict | None = None):
     if not dry_run and os.environ.get("RECONCILE_ENABLED") != "1":
         return {"skipped": True}
     if body.get("all_workspaces") is True:  # the cron: every workspace in turn
-        return {wid: _run(False, wid, scheduled=True) for wid in _workspace_ids()}
+        results = {wid: _run(False, wid, scheduled=True) for wid in _workspace_ids()}
+        _alert_sync(results.get("default"))
+        return results
     if body.get("workspace"):
         return _run(dry_run=dry_run, workspace=body["workspace"])
     return _run(dry_run=dry_run)
+
+
+def _alert_sync(result: dict | None) -> None:
+    """After the owner's scheduled sync ran: its outcome, the daily looks, and the pings."""
+    from datetime import datetime, timezone
+
+    from core import alerts
+    from core.config import Settings
+    from core.spotify_client import connect
+
+    if not result or result.get("skipped"):
+        return
+    try:
+        settings = Settings()
+        if errors := result.get("errors"):
+            alerts.fail("sync", "; ".join(str(e)[:300] for e in errors[:3]))
+        else:
+            alerts.ok("sync")
+        if settings.healthchecks:
+            alerts.daily(settings, connect(settings, role="sync"), datetime.now(timezone.utc))
+        alerts.flush(settings, keepalive=True)
+    except Exception as exc:
+        structlog.get_logger().warning("alerts_failed", error_type=type(exc).__name__)
+
+
+def _note_failure(exc: Exception, where: str) -> None:
+    """A refused or failed Soma write has its own alert; anything else is the lane's."""
+    from core import alerts
+    from core.hub import HubError
+
+    if isinstance(exc, HubError):
+        detail = " ".join(f"{k}={v}" for k, v in exc.diagnostic.items())
+        alerts.fail("soma", f"{where}: {detail}")
+    else:
+        alerts.fail("live", f"{where}: {type(exc).__name__}")
 
 
 # One cron slot: every minute the live lane checks recent likes and sorts what arrived;
@@ -212,7 +249,7 @@ def reconcile_cron():
 
 
 def _quick_likes(body):
-    from core import quick_likes, workspaces
+    from core import alerts, quick_likes, workspaces
     from core.config import Settings
 
     base = Settings()
@@ -229,8 +266,10 @@ def _quick_likes(body):
                 scheduled_at=body.get("scheduled_at"),
             )
             structlog.get_logger().info("quick_likes_done", **result)
+            alerts.ok("soma")
             return result
         except Exception as exc:
+            _note_failure(exc, "likes")
             structlog.get_logger().error(
                 "quick_likes_failed",
                 error_type=type(exc).__name__,
@@ -271,21 +310,26 @@ def capture_drain(poll_at: str | None = None):
     import time
     from datetime import datetime, timezone
 
-    from core import capture_clients
+    from core import alerts, capture_clients
     from core.config import Settings
 
     deadline = time.monotonic() + DRAIN_BUDGET
-    out = capture_clients.drain(
-        Settings(),
-        _deliver_queued,
-        datetime.now(timezone.utc),
-        deadline=deadline,
-        tasks=CAPTURE_TASKS,
-    )
-    if poll_at:
-        _quick_likes({"all_workspaces": True, "scheduled_at": poll_at})
-    _sort_new_songs(deadline)
-    return out
+    try:
+        out = capture_clients.drain(
+            Settings(),
+            _deliver_queued,
+            datetime.now(timezone.utc),
+            deadline=deadline,
+            tasks=CAPTURE_TASKS,
+        )
+        if poll_at:
+            _quick_likes({"all_workspaces": True, "scheduled_at": poll_at})
+        _sort_new_songs(deadline)
+        if poll_at:
+            alerts.ok("live")  # the cron's tick ran to its end
+        return out
+    finally:
+        alerts.flush(Settings())
 
 
 def _sort_new_songs(deadline: float) -> None:
@@ -313,6 +357,7 @@ def _sort_new_songs(deadline: float) -> None:
                 structlog.get_logger().info("new_songs_sorted", **result)
         except Exception as exc:
             structlog.get_logger().error("sort_failed", error_type=type(exc).__name__)
+            _note_failure(exc, "sorting")
 
 
 class _CaptureTasks:
