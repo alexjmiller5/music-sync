@@ -473,6 +473,9 @@ runs in tests, locally, or on any future platform.
 - `HEALTHCHECKS` (ENV item) is JSON of check name to ping URL. A new or changed check:
   edit `CHECKS`, run `scripts/healthchecks.py` with the project's read-write API key
   (operator vault, never CI or runtime) and store its output in the ENV item.
+- A push that changes only the ENV item or `.env.tpl` updates the Modal secret but
+  Modal skips the deployment ("no changes detected"), so warm containers keep the old
+  values: ship a code change with it.
 - A fix never starts itself. Sign-in, capture `no_match` and sync flags keep their Soma
   tasks as well.
 
