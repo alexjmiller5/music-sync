@@ -165,8 +165,8 @@ def _ping(settings, http, name: str, detail: str | None = None) -> None:
     if detail is None:
         http.post(url, timeout=5)
     else:
-        body = f"{CHECKS[name].fix}\n\nDetail: {detail}"
-        http.post(f"{url}/fail", content=body.encode(), timeout=5)
+        # The email already shows the check's description, which is its fix text.
+        http.post(f"{url}/fail", content=detail.encode(), timeout=5)
 
 
 def flush(settings, keepalive: bool = False, http=httpx) -> None:

@@ -457,8 +457,8 @@ runs in tests, locally, or on any future platform.
   both of the owner's addresses when a check goes down and when it clears. Code notes
   what it saw with `alerts.ok(name)` / `alerts.fail(name, detail)`; the last step of each
   lane calls `alerts.flush`, which pings. A check goes down after `after` consecutive
-  failing runs and the `/fail` ping's body is the check's `fix` text plus the detail, so
-  the email says what broke, what still works and what to do. Details carry names and
+  failing runs. The check's description on Healthchecks is its `fix` text and the `/fail`
+  ping's body is the detail, so the email says what broke, what still works and what to do. Details carry names and
   categories only: never payloads, row values, exception messages or credentials.
 - Checks: `live` (the every-minute job ran clean; silence for 15 minutes also trips it),
   `sync` (the owner's hourly sync finished without errors), `signin` (Spotify refused the

@@ -39,10 +39,7 @@ def test_an_event_check_goes_down_on_the_third_failure_in_a_row_and_clears_once(
     assert http.take() == []
     alerts.fail("soma", "likes: category=rejected rule=required col=updated_at")
     alerts.flush(settings, http=http)
-    [(path, body)] = http.take()
-    assert path == "soma/fail"
-    assert body.startswith("What broke: Soma keeps refusing")
-    assert body.endswith("Detail: likes: category=rejected rule=required col=updated_at")
+    assert http.take() == [("soma/fail", "likes: category=rejected rule=required col=updated_at")]
     alerts.ok("soma")
     alerts.flush(settings, http=http)
     assert http.take() == [("soma", "")]
@@ -154,7 +151,7 @@ def test_the_daily_look_runs_once_a_day_and_reports_a_mismatch(alerting, web_ope
     alerts.daily(settings, Routes([page(A)] * 2, [page(B)] * 2), NOW, http=http)
     alerts.flush(settings, http=http)
     sent = dict(http.take())
-    assert sent["compare/fail"].endswith("Detail: fields that differ: track id, added_at, isrc")
+    assert sent["compare/fail"] == "fields that differ: track id, added_at, isrc"
     alerts.daily(settings, Routes([], []), NOW, http=http)  # same day: no second read
     assert alerts._noted == {}
 
