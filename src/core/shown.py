@@ -50,6 +50,18 @@ def _hub_row(row_id: str, row: dict) -> dict:
     return {"id": row_id, **row, "deleted_at": None}
 
 
+def _push(hub, table: str, rows: list[dict]) -> None:
+    """Soma answers a batch that costs it too much with `write-budget`: send it in halves."""
+    try:
+        hub.push(table, rows)
+    except HubError as exc:
+        if exc.diagnostic.get("rule") != "write-budget" or len(rows) < 2:
+            raise
+        half = len(rows) // 2
+        _push(hub, table, rows[:half])
+        _push(hub, table, rows[half:])
+
+
 class Routed:
     """A hub client whose `playlist_songs` rows of ruled playlists live in the bucket.
     Until the first sync adopts them there (`adopt`), everything passes straight through."""
@@ -148,7 +160,7 @@ def adopt(settings, hub: Routed, mirror, stamp: str) -> None:
             if not mirror.songs[isrc].new_songs_left_at
         ]
         for start in range(0, len(rows), CHUNK):
-            hub._hub.push("songs", rows[start : start + CHUNK])
+            _push(hub._hub, "songs", rows[start : start + CHUNK])
         for row in rows:
             mirror.songs[row["id"]].new_songs_left_at = row["new_songs_left_at"]
         state = {"ruled": [], "rows": {}, "retiring": []}
@@ -158,7 +170,7 @@ def adopt(settings, hub: Routed, mirror, stamp: str) -> None:
         if kinds.get(r["playlist_id"], "smart") not in KINDS
     ]
     for start in range(0, len(back), CHUNK):
-        hub._hub.push(TABLE, back[start : start + CHUNK])
+        _push(hub._hub, TABLE, back[start : start + CHUNK])
     live = [
         r for r in hub.hub_rows if not r.get("deleted_at") and kinds.get(r["playlist_id"]) in KINDS
     ]
@@ -179,7 +191,7 @@ def adopt(settings, hub: Routed, mirror, stamp: str) -> None:
     try:
         for start in range(0, len(waiting), CHUNK):
             done = waiting[start : start + CHUNK]
-            hub._hub.push(TABLE, [{"id": i, "deleted_at": stamp} for i in done])
+            _push(hub._hub, TABLE, [{"id": i, "deleted_at": stamp} for i in done])
             _update(
                 settings,
                 lambda state: {**state, "retiring": sorted(set(state["retiring"]) - set(done))},

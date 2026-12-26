@@ -15,9 +15,11 @@ STAMP = "2026-12-26T08:00:00.000Z"
 class FakeHub:
     def __init__(self, rows=()):
         self.rows = {r["id"]: dict(r) for r in rows}
-        self.songs, self.queries, self.fail = [], 0, False
+        self.songs, self.queries, self.fail, self.budget = [], 0, False, None
 
     def push(self, table, rows):
+        if self.budget and len(rows) > self.budget:
+            raise HubError("too much", rejected=[{"rule": "write-budget", "col": None}])
         if table == "songs":
             self.songs += rows
             return
@@ -212,3 +214,21 @@ def test_a_large_takeover_is_retired_over_several_syncs(settings, monkeypatch):
     assert sorted(r["id"] for r in loaded) == ["S:A", "S:B", "S:C"]
     shown.adopt(settings, routed, mirror(KINDS), STAMP)
     assert hub.live() == [] and len(stored(settings)["rows"]) == 3
+
+
+def test_a_batch_soma_finds_too_costly_is_sent_in_halves(settings):
+    hub = FakeHub([member("S", i) for i in "ABCDE"])
+    hub.budget = 2
+    routed = shown.route(settings, hub)
+    routed.shown(list(hub.rows.values()))
+    m = mirror(KINDS, deleted=[("IN", i, STAMP) for i in "ABC"])
+    shown.adopt(settings, routed, m, STAMP)
+    assert sorted(r["id"] for r in hub.songs) == ["A", "B", "C"]
+    assert hub.live() == [] and stored(settings)["retiring"] == []
+
+
+def test_another_refusal_is_not_retried(settings):
+    hub = FakeHub()
+    hub.fail = True
+    with pytest.raises(HubError):
+        shown._push(hub, "playlist_songs", [member("C", "A"), member("C", "B")])
