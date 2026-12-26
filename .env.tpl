@@ -20,3 +20,5 @@ WORKSPACE_SECRET_KEY=op://Music Sync/Music Sync ENV/WORKSPACE_SECRET_KEY
 # The Soma tasks binding for "Reconcile capture" tasks: no project relation, since a
 # capture is not Music Sync project work (flags keep their own staged binding).
 CAPTURE_TASK_CONFIG=op://Music Sync/Music Sync ENV/CAPTURE_TASK_CONFIG
+# Healthchecks.io ping URL per check (core/alerts.py), as JSON; `scripts/healthchecks.py` prints it.
+HEALTHCHECKS=op://Music Sync/Music Sync ENV/HEALTHCHECKS
