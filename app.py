@@ -1,8 +1,8 @@
 """Modal deployment shim - ALL infrastructure lives here, as code.
 
 Business logic stays in src/core/ (plain Python, no Modal imports). This file
-maps it onto Modal: image, secrets, the 6-hourly reconcile, operator endpoints,
-and the app-issued-token capture endpoint.
+maps it onto Modal: image, secrets, the every-minute cron (live lane, hourly sync,
+alert pings), operator endpoints and the app-issued-token capture endpoint.
 """
 
 import os
