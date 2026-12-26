@@ -295,6 +295,18 @@ runs in tests, locally, or on any future platform.
 - Smart rules reference playlists by stable ID and are validated against the
   current catalog before the worker writes the row; the hub's
   `playlists-rule-iff-smart` invariant guards the row.
+- **Soma holds no rows for a ruled playlist** (`core/shown.py`). Which songs belong in a
+  smart playlist or New songs is the view's answer, so `playlist_songs` in Soma carries
+  only curated and archive playlists. What Music Sync last left in each ruled playlist
+  (it needs that to tell a hand edit from its own) is kept in its own bucket,
+  `music-sync/shown/<workspace>.json.gz`, written with ETag conditional updates because
+  both lanes write it. `shown.route(settings, hub)` wraps the hub client in the sync,
+  capture and sorting, so every `playlist_songs` read and write finds ruled rows there
+  and the rest in Soma: never read or write that table through an unrouted client.
+  After each full load a sync takes over any live row Soma still holds for a ruled
+  playlist (a playlist just made smart, a write that went past the store) and retires
+  it there, at most `RETIRE` rows a sync; a playlist made curated gets its rows back in
+  Soma. Leaving New songs is the song's own fact, `songs.new_songs_left_at`.
 - **One view decides every ruled playlist**: `src/core/playlist_members.sql`. It reads
   the rule JSON on each playlists row, so a rule change needs no reinstall. Soma holds
   it as the view `playlist_members` (id, playlist_id, song_id, position; curated and
@@ -536,6 +548,7 @@ src/core/
   quota.py                    Spotify limits per endpoint group, daily request counts
   spotify_cache.py            what Spotify last returned; reads only what changed
   outbox.py                   provenance rows waiting for the hub
+  shown.py                    what Spotify last showed in ruled playlists, kept out of Soma
   alerts.py                   Healthchecks.io checks: what each means, when it pings
   curation.py                 liked/curated transitions, auto-like intent, unlike exceptions
   history.py                  occurrence evidence for changed playlist contents

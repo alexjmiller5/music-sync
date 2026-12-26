@@ -5,6 +5,7 @@ import copy
 import pytest
 
 from tests.test_release_regressions import (
+    shown_rows,
     A,
     T,
     Store,
@@ -177,7 +178,7 @@ def test_smart_exclusion_holds_conflicting_aliases_for_review(settings, archive_
     assert not out.errors
     assert sp.calls == []
     assert len(sp.items) == 2
-    assert hub.tables["playlist_songs"][f"P:{A}"]["deleted_at"] is None
+    assert f"P:{A}" in shown_rows(settings)
     assert out.flags
 
 

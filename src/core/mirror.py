@@ -192,6 +192,8 @@ def load_mirror(
                     checkpoint()
             provenance += slot["rows"].values()
         rows = {table: list(cache["tables"][table].values()) for table in columns}
+    if hasattr(hub, "shown"):  # ruled playlists' rows live in the bucket (core/shown.py)
+        rows["playlist_songs"] = hub.shown(rows["playlist_songs"])
     return _from_rows(rows, provenance)
 
 

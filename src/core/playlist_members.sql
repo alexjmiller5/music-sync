@@ -1,6 +1,7 @@
 CREATE VIEW playlist_members AS
 -- Which songs belong in each playlist, worked out from the facts in Soma.
--- Curated and archive playlists hold what was put there by hand (their saved rows).
+-- Curated and archive playlists hold what was put there by hand (their saved rows),
+-- the only playlists with rows in playlist_songs.
 -- A smart playlist holds the songs its rule matches; New songs holds the songs that
 -- most recently came your way. Music Sync evaluates this same text over its own copy
 -- of the catalog (core/rules.py), so Soma and the app cannot disagree about a rule.
@@ -50,26 +51,18 @@ curated AS (
   WHERE ps.added_at IS NOT NULL
   GROUP BY ps.song_id
 ),
-gone AS (
-  -- When a song last left New songs, for rows removed before songs recorded it.
-  SELECT ps.song_id, max(ps.deleted_at) AS at
-  FROM playlist_songs ps
-  JOIN playlists p ON p.id = ps.playlist_id AND p.kind = 'inbox' AND p.deleted_at IS NULL
-  WHERE ps.deleted_at IS NOT NULL
-  GROUP BY ps.song_id
-),
 song AS MATERIALIZED (
   -- came: when you first said you want the song, the later of its latest Shazam and
   -- your own find. Only a song with neither stands at its like, and a like on or after
   -- the song entered a curated playlist does not count.
   SELECT s.id, s.liked, s.liked_at, s.first_year, s.deezer_genres, s.mb_tags, s.artists, s.first_seen,
-         s.spotify_ids, coalesce(s.new_songs_left_at, g.at) AS new_songs_left_at,
+         s.spotify_ids, s.new_songs_left_at,
          coalesce(nullif(max(coalesce(julianday(s.shazam_last_at), 0),
                              coalesce(julianday(s.found_at), 0)), 0),
                   CASE WHEN s.liked = 1 AND s.liked_at IS NOT NULL
                             AND (c.at IS NULL OR c.at > julianday(s.liked_at))
                        THEN julianday(s.liked_at) END) AS came
-  FROM songs s LEFT JOIN curated c ON c.song_id = s.id LEFT JOIN gone g ON g.song_id = s.id
+  FROM songs s LEFT JOIN curated c ON c.song_id = s.id
   WHERE s.deleted_at IS NULL
 ),
 own AS MATERIALIZED (

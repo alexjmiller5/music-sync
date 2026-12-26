@@ -10,10 +10,10 @@ import httpx
 import structlog
 
 from core import actions, archive, capture_clients, curation, flags, history, lane, mirror
-from core import metadata, outbox, playback, quota, spotify_cache
+from core import metadata, outbox, playback, quota, shown, spotify_cache
 from core import reconcile as reconcile_mod
 from core.config import PlaybackPreference, Settings
-from core.hub import Hub, with_read_retries
+from core.hub import Hub, _stamp, with_read_retries
 from core.model import Action, Mirror
 from core.spotify_client import SpotifyAuthError, connect
 
@@ -121,7 +121,9 @@ def reconcile_run(
         )
     http = http or httpx.Client(timeout=60)
     spotify = spotify or connect(settings, role="sync")
-    hub = hub or with_read_retries(Hub(settings.soma_hub_url, settings.soma_hub_token))
+    hub = shown.route(
+        settings, hub or with_read_retries(Hub(settings.soma_hub_url, settings.soma_hub_token))
+    )
     if not dry_run:
         metadata.require_observed_contract(hub)
     try:
@@ -157,6 +159,7 @@ def reconcile_run(
             checkpoint=None if dry_run else lambda: mirror.save_cache(settings, cache),
         )
         if not dry_run and writes:
+            shown.adopt(settings, hub, m, _stamp())
             requeue_picked(settings, m)
         retained = archive.get(settings, curation.state_key(settings.workspace))
         previous = json.loads(gzip.decompress(retained)) if retained else None

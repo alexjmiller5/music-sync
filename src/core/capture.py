@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 
 import httpx
 
-from core import archive, curation, lane, metadata, new_songs, recognition, sorting
+from core import archive, curation, lane, metadata, new_songs, recognition, shown, sorting
 from core import mirror as mirror_mod
 from core.config import Settings
 from core.model import Live, LiveItem
@@ -142,7 +142,9 @@ def capture(
     from core.spotify_client import connect
 
     spotify = spotify or connect(settings)
-    hub = hub or with_read_retries(Hub(settings.soma_hub_url, settings.soma_hub_token))
+    hub = shown.route(
+        settings, hub or with_read_retries(Hub(settings.soma_hub_url, settings.soma_hub_token))
+    )
     song_columns = metadata.require_observed_contract(hub)
     tr = (
         resolved_track

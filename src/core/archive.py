@@ -119,6 +119,42 @@ def extend_spotify_gate(settings: Settings, retry_at: str, key: str = SPOTIFY_GA
     raise RuntimeError("Spotify cooldown changed repeatedly; defer delivery")
 
 
+def update(settings: Settings, key: str, change) -> bytes | None:
+    """Read-modify-write one recovery object atomically across the two lanes. `change`
+    maps the stored bytes (None when absent) to the new bytes, or None to leave it."""
+    client = _shared(settings)
+    for _ in range(8):
+        try:
+            response = client.get_object(Bucket=settings.r2_bucket, Key=key)
+        except ClientError as exc:
+            if exc.response["Error"]["Code"] != "NoSuchKey":
+                raise
+            held, condition = None, {"IfNoneMatch": "*"}
+        else:
+            with closing(response["Body"]) as body:
+                held = body.read()
+            condition = {"IfMatch": response["ETag"]}
+        data = change(held)
+        if data is None:
+            return held
+        try:
+            client.put_object(
+                Bucket=settings.r2_bucket,
+                Key=key,
+                Body=data,
+                ContentType="application/gzip",
+                **condition,
+            )
+            return data
+        except ClientError as exc:
+            if exc.response["Error"]["Code"] not in (
+                "PreconditionFailed",
+                "ConditionalRequestConflict",
+            ):
+                raise
+    raise RuntimeError(f"{key} changed repeatedly; try again")
+
+
 def pending_key(settings: Settings) -> str:
     """A workspace's pending-reconcile intent; the default one keeps the original key."""
     if settings.workspace == "default":

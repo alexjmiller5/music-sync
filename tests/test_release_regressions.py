@@ -183,7 +183,14 @@ def archive_store(mocker):
     def put(settings, key, data, **kwargs):
         objects[key] = bytes(data)
 
+    def update(settings, key, change):
+        data = change(objects.get(key))
+        if data is not None:
+            objects[key] = bytes(data)
+        return objects.get(key)
+
     mocker.patch("core.archive.put", side_effect=put)
+    mocker.patch("core.archive.update", side_effect=update)
     mocker.patch("core.archive.get", side_effect=lambda s, k, **kw: objects.get(k), create=True)
     mocker.patch("core.archive.delete", side_effect=lambda s, k, **kw: objects.pop(k, None))
     mocker.patch(
@@ -192,6 +199,21 @@ def archive_store(mocker):
     )
     mocker.patch("core.run.flags.file")
     return objects
+
+
+def shown_rows(settings):
+    """The rows of ruled playlists, which a sync keeps in the bucket (core/shown.py)."""
+    from core import shown
+
+    return (shown.Routed(None, settings)._state() or {"rows": {}})["rows"]
+
+
+def member_of(settings, hub, row_id):
+    """A membership wherever it is kept, in the columns both places share."""
+    from core import shown
+
+    row = shown_rows(settings).get(row_id) or hub.tables["playlist_songs"][row_id]
+    return {key: row[key] for key in shown.COLUMNS}
 
 
 def execute(settings, sp, hub, **kw):
@@ -274,8 +296,10 @@ def test_failed_mutation_preserves_baseline_and_recovers_next_run(settings, arch
         sp.items = []
     sp.fail = gesture
     baseline = copy.deepcopy(hub.tables)
+    kept = member_of(settings, hub, f"P:{A}")
     out = execute(settings, sp, hub)
-    assert out.errors and hub.tables == baseline
+    assert out.errors and member_of(settings, hub, f"P:{A}") == kept
+    assert all(hub.tables[t] == baseline[t] for t in ("songs", "playlists", "provenance"))
     assert not execute(settings, sp, hub).errors
     assert len(sp.items) == (0 if gesture == "remove" else 1)
     assert not execute(settings, sp, hub).errors
@@ -364,7 +388,9 @@ def test_empty_manual_request_cannot_mutate_disabled(monkeypatch):
     assert called == []
 
 
-def test_partial_client_add_and_hub_failure_recover_without_duplicate(settings, archive_store):
+def test_partial_client_add_and_hub_failure_recover_without_duplicate(
+    settings, archive_store, mocker
+):
     hub, sp = Store(kind="smart"), Spotify(items=[])
     hub.tables["playlists"]["P"]["rule"] = {"v": 1}
     hub.tables["songs"][B] = {**hub.tables["songs"][A], "id": B, "spotify_ids": ["b"]}
@@ -372,12 +398,13 @@ def test_partial_client_add_and_hub_failure_recover_without_duplicate(settings, 
     sp.partial_add = True
     assert execute(settings, sp, hub).errors
     assert len(sp.items) == 1
-    hub.fail = "playlist_songs"
+    push = mocker.patch("core.shown.Routed.push", side_effect=HubError("injected"))
     assert execute(settings, sp, hub).errors
     assert len(sp.items) == 2
+    mocker.stop(push)
     assert not execute(settings, sp, hub).errors
     assert sorted(r["item"]["id"] for r in sp.items) == ["a", "b"]
-    assert len(hub.tables["playlist_songs"]) == 2
+    assert len(shown_rows(settings)) == 2
 
 
 def test_checkpoint_failure_after_remove_leaves_durable_repair(settings, archive_store, mocker):
@@ -491,14 +518,14 @@ def test_duplicate_inbox_occurrences_hold_fifo_and_preserve_existing_membership(
     member = hub.tables["playlist_songs"][f"P:{A}"]
     member["spotify_track_id"] = "previous-evidence"
     member["added_at"] = "2020-01-01T00:00:00.000Z"
-    before = copy.deepcopy(member)
+    before = member_of(settings, hub, f"P:{A}")
     if second_isrc != A:
         with pytest.raises(ValueError, match="conflicting recording"):
             if path == "reconcile":
                 execute(settings, sp, hub)
             else:
                 capture.capture({"title": "Song", "artist": "Artist"}, sp, hub, settings, NOW)
-        assert sp.calls == [] and hub.tables["playlist_songs"][f"P:{A}"] == before
+        assert sp.calls == [] and member_of(settings, hub, f"P:{A}") == before
         return
     if path == "reconcile":
         out = execute(settings, sp, hub)
@@ -506,7 +533,7 @@ def test_duplicate_inbox_occurrences_hold_fifo_and_preserve_existing_membership(
     else:
         assert capture.capture({"title": "Song", "artist": "Artist"}, sp, hub, settings, NOW)["ok"]
     assert sp.calls == []
-    assert hub.tables["playlist_songs"][f"P:{A}"] == before
+    assert member_of(settings, hub, f"P:{A}") == before
     assert len(sp.items) == 3
 
 

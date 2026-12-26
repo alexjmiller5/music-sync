@@ -13,7 +13,7 @@ from datetime import datetime, timedelta, timezone
 import httpx
 import structlog
 
-from core import archive, lane, mirror, rules
+from core import archive, lane, mirror, rules, shown
 from core.hub import HubError
 
 log = structlog.get_logger()
@@ -47,7 +47,7 @@ def needs_lookup(rule: dict, smart: dict[str, dict]) -> bool:
 
 
 def drain(settings, spotify, hub, now: datetime, deadline: float | None = None) -> dict:
-    out = {"sorted": 0, "waiting": 0}
+    out, hub = {"sorted": 0, "waiting": 0}, shown.route(settings, hub)
     for key in archive.keys(settings, _prefix(settings)):
         marker = json.loads(gzip.decompress(archive.get(settings, key)))
         if (deadline is not None and time.monotonic() > deadline) or marker.get(

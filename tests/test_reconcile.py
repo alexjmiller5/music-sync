@@ -787,9 +787,8 @@ def test_unliking_drops_a_song_unless_a_shazam_keeps_it():
 
 def test_a_song_removed_from_new_songs_by_hand_stays_out_until_it_comes_back():
     m = inbox_mirror(
-        [timed("A", shazam_last_at=T2), timed("GONE", shazam_last_at=T1)],
+        [timed("A", shazam_last_at=T2), timed("GONE", shazam_last_at=T1, new_songs_left_at=T3)],
         members=["A"],
-        deleted=[("GONE", T3)],
     )
     live = Live({"IN": live_pl("IN", "new songs", [item("A")])}, {}, {})
     assert arranged(reconcile.plan(m, live, NOW)) is None
