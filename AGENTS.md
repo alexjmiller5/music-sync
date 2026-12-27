@@ -165,7 +165,7 @@ runs in tests, locally, or on any future platform.
   pending playlist rewrite. An observation import may resume without enabling writes.
   A resume whose remaining operations are hub-only sends nothing to Spotify
   and runs during a Spotify cooldown.
-  The worker's create-only insert batches wait out transient hub failures (D1 overload).
+  The worker's create-only inserts and row pushes wait out transient hub failures (D1 overload).
 - Metadata-only replay uses the same pending key with `intent=metadata_replay`.
   Reconcile and capture check pending intent before Spotify setup; replay
   resumes only its own archive key and observation time, through the serialized
