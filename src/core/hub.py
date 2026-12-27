@@ -363,6 +363,10 @@ class Hub:
             )
         return {"upserted": total, "rejected": []}
 
+    def append(self, stream: str, records: list[dict]) -> None:
+        """Records onto an append-only stream. A retry after a lost answer lands them twice."""
+        self._post(f"/v1/streams/{stream}/batch", records)
+
     def derive(self, table: str, ids: list[str], col: str | None = None) -> dict:
         derived, failed = 0, []
         for i in range(0, len(ids), DERIVE_CHUNK):

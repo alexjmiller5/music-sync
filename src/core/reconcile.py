@@ -516,6 +516,7 @@ def plan(
             or p.rule.keys()
             & {
                 "latest_likes",
+                "most_played",
                 "captured_by",
             }
             or not {pair.recognized_isrc, pair.preferred_isrc} <= view.songs.keys()

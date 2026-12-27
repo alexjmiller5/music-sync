@@ -29,6 +29,7 @@ SCOPES = [
     "user-library-modify",
     "user-follow-read",
     "ugc-image-upload",
+    "user-read-recently-played",
 ]
 
 

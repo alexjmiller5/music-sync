@@ -455,10 +455,12 @@ playlist; `just rules clear <id>` turns a smart playlist back into a curated
 one. Rules are JSON v1 over liked songs (`first_year`, `deezer_genres_any`,
 `mb_tags_any`, `genre_any`, `in_playlist_ids_any`, `not_in_playlist_ids`,
 `matches_rule_ids_any`, `not_matches_rule_ids`, `captured_by`, `liked_after`,
-`latest_likes`) and reference playlists by stable ID. `latest_likes` is a positive
+`latest_likes`, `most_played`) and reference playlists by stable ID. `latest_likes` is a positive
 integer cap applied after the other filters, using known like timestamps newest
 first with descending ISRC ties. For example, `{"v":1,"latest_likes":100}` selects
 the latest 100 liked recordings; it excludes songs whose like date is unknown.
+`most_played` is the same kind of cap by play count, most played first (see Listening
+history), and cannot be combined with `latest_likes`.
 Referenced rules retain their caps. Other smart rules keep came-your-way ordering.
 Spotify's Web API may list a playlist it
 created as public even when asked for a private one, and ignores a later switch
@@ -471,6 +473,20 @@ the genre (say `"mb_tags_contain": ["rap", "hip hop"]`) is one `just rules
 smart` change. The worker validates the
 rule against the current catalog and writes the playlists row itself; agents
 no longer write `playlists.rule`, `kind`, `pinned` or `expires_at` directly.
+
+**Listening history.** Every ten minutes Music Sync reads the last 50 plays Spotify
+lists (30 seconds or longer) and appends the new ones to the Soma stream `spotify_plays`.
+Once a day, before a sync, it puts `play_count` and `last_played_at` on the songs rows.
+Remasters, re-releases and single or radio cuts count together; remixes, live and acoustic
+takes count apart. Plays missed while it was down, and how long each play lasted, come only
+from Spotify's "Extended streaming history" (Account privacy, up to 30 days to prepare).
+Load a new one about every six months, from a Mac with a full Soma device:
+
+    uv run scripts/plays.py records <export.zip> | soma stream import spotify_plays
+    uv run scripts/plays.py count <export.zip>
+
+The export then decides every count up to its last play, and collected plays only add what
+came after. `uv run scripts/plays.py status` shows both marks.
 
 **Preferred album playback.** The optional workspace
 `PLAYBACK_PREFERENCES` setting defaults to `[]`. Set it through
@@ -597,7 +613,8 @@ recognitions create-only with explicitly estimated dates.
 `op run --env-file=.env.tpl -- <cmd>`. The hub token stored there
 (`SOMA_HUB_TOKEN`) is this server's own enrollment with a Soma profile
 granting broad `tables:read` and `tables:write` (the catalog read, derive
-requests and `provenance` writes need them) plus read/write file grants for
+requests and `provenance` writes need them), `streams:append:spotify_plays`, plus
+read/write file grants for
 `raw/spotify-pull/`, `raw/spotify-capture/` and `raw/spotify-covers/`: `soma login --profile <id>
 --start pending.json`, the owner approves the printed link, then
 `soma login --claim pending.json --wait`. Only this app writes the mirrored music catalog;

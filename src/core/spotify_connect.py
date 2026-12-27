@@ -28,7 +28,8 @@ TOKEN_URL = "https://accounts.spotify.com/api/token"
 SCOPES = (
     "playlist-read-private playlist-read-collaborative "
     "playlist-modify-private playlist-modify-public "
-    "user-library-read user-library-modify user-follow-read ugc-image-upload"
+    "user-library-read user-library-modify user-follow-read ugc-image-upload "
+    "user-read-recently-played"
 )
 INVITES_PREFIX = "music-sync/spotify-invites"
 

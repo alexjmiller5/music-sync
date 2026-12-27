@@ -110,6 +110,18 @@ CHECKS = {
         "`modal app logs music-sync -n 300`, look for capture_delivery_failed.",
         heartbeat=False,
     ),
+    "plays": Check(
+        "Music Sync: listening history",
+        HOUR,
+        2 * HOUR,
+        6,
+        "What broke: Music Sync has not been able to save what you play for an hour. Spotify "
+        "lists only the last 50 plays, so older ones drop off the list.\n"
+        "Still works: every playlist. Most played keeps its last order.\n"
+        "Fix: status 401 or 403 from Spotify means the sign-in needs renewing (README, "
+        "Credential renewal). A hub status is Soma's. Plays missed meanwhile come back with "
+        "the next Spotify export (README, Listening history).",
+    ),
     "compare": Check(
         "Music Sync: daily two-route comparison",
         DAY,
@@ -173,7 +185,7 @@ def flush(settings, keepalive: bool = False, http=httpx) -> None:
     """Ping for everything noted since the last flush. `keepalive` also pings each quiet
     event check that is not failing, so it does not go down from silence. Never raises:
     alerting must not break the work it watches.
-    shortcut: the two lanes share one state object without a conditional write, so a
+    shortcut: the lanes share one state object without a conditional write, so a
     streak can be off by one, upgrade to ETag writes if an alert ever flickers."""
     noted = dict(_noted)
     _noted.clear()

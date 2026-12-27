@@ -11,7 +11,8 @@ WITH
 rule AS MATERIALIZED (
   SELECT id AS pid, rule AS r,
          json_extract(rule, '$.latest_arrivals') AS arrivals,
-         json_extract(rule, '$.latest_likes') AS likes
+         json_extract(rule, '$.most_played') AS plays,
+         coalesce(json_extract(rule, '$.latest_likes'), json_extract(rule, '$.most_played')) AS cap
   FROM playlists
   WHERE deleted_at IS NULL AND kind IN ('smart', 'inbox') AND json_valid(rule)
 ),
@@ -56,7 +57,7 @@ song AS MATERIALIZED (
   -- your own find. Only a song with neither stands at its like, and a like on or after
   -- the song entered a curated playlist does not count.
   SELECT s.id, s.liked, s.liked_at, s.first_year, s.deezer_genres, s.mb_tags, s.artists, s.first_seen,
-         s.spotify_ids, s.new_songs_left_at,
+         s.spotify_ids, s.new_songs_left_at, s.play_count,
          coalesce(nullif(max(coalesce(julianday(s.shazam_last_at), 0),
                              coalesce(julianday(s.found_at), 0)), 0),
                   CASE WHEN s.liked = 1 AND s.liked_at IS NOT NULL
@@ -67,7 +68,11 @@ song AS MATERIALIZED (
 ),
 own AS MATERIALIZED (
   -- A rule's own conditions, before the rules it refers to.
-  SELECT r.pid, s.id AS sid
+  -- score: what a capped rule keeps the most of, null for a song it cannot hold.
+  SELECT r.pid, s.id AS sid, r.cap,
+         CASE WHEN s.liked IS NOT 1 THEN NULL
+              WHEN r.plays IS NOT NULL THEN nullif(s.play_count, 0)
+              ELSE julianday(s.liked_at) END AS score
   FROM rule r JOIN song s
   WHERE r.arrivals IS NULL
     AND (json_extract(r.r, '$.first_year.lt') IS NULL
@@ -114,53 +119,49 @@ own AS MATERIALIZED (
          OR EXISTS (SELECT 1 FROM hit h
                     WHERE h.pid = r.pid AND h.k = 'captured' AND h.sid = s.id))
 ),
--- A "latest N likes" rule keeps the N most recently liked of its matches. m0, m1 and m2
+-- A "latest N likes" rule keeps the N most recently liked of its matches, a "most
+-- played" rule the N liked songs with the most plays. m0, m1 and m2
 -- are the matches with references resolved zero, one and two levels deep.
 m0 AS MATERIALIZED (
   SELECT pid, sid FROM (
-    SELECT o.pid, o.sid, r.likes, s.liked, s.liked_at,
-           row_number() OVER (PARTITION BY o.pid
-             ORDER BY (s.liked = 1 AND s.liked_at IS NOT NULL) DESC,
-                      julianday(s.liked_at) DESC, s.id DESC) AS n
-    FROM own o JOIN rule r ON r.pid = o.pid JOIN song s ON s.id = o.sid)
-  WHERE likes IS NULL OR (liked = 1 AND liked_at IS NOT NULL AND n <= likes)
+    SELECT o.pid, o.sid, o.cap, o.score,
+           row_number() OVER (PARTITION BY o.pid ORDER BY o.score DESC NULLS LAST, o.sid DESC) AS n
+    FROM own o)
+  WHERE cap IS NULL OR (score IS NOT NULL AND n <= cap)
 ),
 m1 AS MATERIALIZED (
   SELECT pid, sid FROM (
-    SELECT o.pid, o.sid, r.likes, s.liked, s.liked_at,
-           row_number() OVER (PARTITION BY o.pid
-             ORDER BY (s.liked = 1 AND s.liked_at IS NOT NULL) DESC,
-                      julianday(s.liked_at) DESC, s.id DESC) AS n
-    FROM own o JOIN rule r ON r.pid = o.pid JOIN song s ON s.id = o.sid
+    SELECT o.pid, o.sid, o.cap, o.score,
+           row_number() OVER (PARTITION BY o.pid ORDER BY o.score DESC NULLS LAST, o.sid DESC) AS n
+    FROM own o
     WHERE (NOT EXISTS (SELECT 1 FROM ref f WHERE f.pid = o.pid AND f.wanted = 1)
            OR EXISTS (SELECT 1 FROM ref f JOIN m0 m ON m.pid = f.other AND m.sid = o.sid
                       WHERE f.pid = o.pid AND f.wanted = 1))
       AND NOT EXISTS (SELECT 1 FROM ref f JOIN m0 m ON m.pid = f.other AND m.sid = o.sid
                       WHERE f.pid = o.pid AND f.wanted = 0))
-  WHERE likes IS NULL OR (liked = 1 AND liked_at IS NOT NULL AND n <= likes)
+  WHERE cap IS NULL OR (score IS NOT NULL AND n <= cap)
 ),
 m2 AS MATERIALIZED (
   SELECT pid, sid FROM (
-    SELECT o.pid, o.sid, r.likes, s.liked, s.liked_at,
-           row_number() OVER (PARTITION BY o.pid
-             ORDER BY (s.liked = 1 AND s.liked_at IS NOT NULL) DESC,
-                      julianday(s.liked_at) DESC, s.id DESC) AS n
-    FROM own o JOIN rule r ON r.pid = o.pid JOIN song s ON s.id = o.sid
+    SELECT o.pid, o.sid, o.cap, o.score,
+           row_number() OVER (PARTITION BY o.pid ORDER BY o.score DESC NULLS LAST, o.sid DESC) AS n
+    FROM own o
     WHERE (NOT EXISTS (SELECT 1 FROM ref f WHERE f.pid = o.pid AND f.wanted = 1)
            OR EXISTS (SELECT 1 FROM ref f JOIN m1 m ON m.pid = f.other AND m.sid = o.sid
                       WHERE f.pid = o.pid AND f.wanted = 1))
       AND NOT EXISTS (SELECT 1 FROM ref f JOIN m1 m ON m.pid = f.other AND m.sid = o.sid
                       WHERE f.pid = o.pid AND f.wanted = 0))
-  WHERE likes IS NULL OR (liked = 1 AND liked_at IS NOT NULL AND n <= likes)
+  WHERE cap IS NULL OR (score IS NOT NULL AND n <= cap)
 ),
 ruled AS (
   -- Smart playlists: liked matches, newest first by when each came your way (a latest
-  -- likes rule by like time); songs with no such time follow, newest catalogued first.
+  -- likes rule by like time, a most played rule by plays); songs with no such time follow, newest catalogued first.
   SELECT m.pid, m.sid,
          row_number() OVER (PARTITION BY m.pid ORDER BY
-           CASE WHEN r.likes IS NOT NULL THEN julianday(s.liked_at) ELSE s.came END DESC NULLS LAST,
-           CASE WHEN r.likes IS NULL AND s.came IS NULL THEN s.first_seen END DESC,
-           CASE WHEN r.likes IS NULL AND s.came IS NULL THEN s.id END ASC,
+           CASE WHEN r.plays IS NOT NULL THEN s.play_count
+                WHEN r.cap IS NOT NULL THEN julianday(s.liked_at) ELSE s.came END DESC NULLS LAST,
+           CASE WHEN r.cap IS NULL AND s.came IS NULL THEN s.first_seen END DESC,
+           CASE WHEN r.cap IS NULL AND s.came IS NULL THEN s.id END ASC,
            s.id DESC) AS position
   FROM m2 m JOIN rule r ON r.pid = m.pid JOIN song s ON s.id = m.sid
   WHERE s.liked = 1 OR json_extract(r.r, '$.include_unliked')

@@ -366,7 +366,8 @@ runs in tests, locally, or on any future platform.
   songs without one follow, newest `first_seen` first, then ISRC. Membership
   rules with `latest_likes: N` instead select at most N liked songs with known
   like dates after all filters, ordered by actual like instant then ISRC,
-  descending. Rule references reuse that capped set.
+  descending. `most_played: N` does the same by play count. Rule references reuse that
+  capped set.
   Other smart playlists keep came-your-way ordering. Membership
   (rule, pinned/expiry, duplicate guard) is decided exactly as before. When the
   final order differs from the observed one (removals alone never do), the plan
@@ -462,6 +463,25 @@ runs in tests, locally, or on any future platform.
   Follow `docs/observed-metadata-rollout.md` with deployment/capture downtime
   approval, preserve historical provenance options and leave cron disabled.
 
+## Listening history
+
+- `core/plays.py` is apart from both lanes. The cron spawns `collect_plays` (its own
+  function) every ten minutes; it only appends to the Soma stream `spotify_plays` and
+  updates its tally under `music-sync/plays/<workspace>/`. It never writes a playlist, and
+  only the owner's workspace collects. It reads Spotify's official API, since the web
+  player route has no such list.
+- The tally is `export` (the last loaded Spotify export per track, the whole truth up to
+  its `end`) plus `recent` (collected plays, counted only after `end`). Never add the two
+  for the same period. The stream is the record; the tally can be rebuilt from exports.
+- Append before checkpoint: a lost checkpoint repeats a stream record, never a count.
+- `plays.count` runs in the worker before a sync, once per UTC day and after each loaded
+  export, and is the only writer of `songs.play_count` / `last_played_at`.
+  `plays.same_song` decides which versions count together; the total sits on one row, so a
+  song never appears twice in a `most_played` playlist.
+- `most_played: N` in a rule keeps the N liked matches with the most plays, in that order
+  (ties by ISRC, descending). The live lane never places a song by such a rule.
+- Never retain an export's IP addresses: `plays.export_records` drops them.
+
 ## Alerts
 
 - **Healthchecks.io carries every alert** (`core/alerts.py`): one check per kind of
@@ -476,9 +496,10 @@ runs in tests, locally, or on any future platform.
   `sync` (the owner's hourly sync finished without errors), `signin` (Spotify refused the
   web cookies), `web` (web-route fallbacks), `soma` (a refused or failed hub write in the
   live lane), `capture` (a Shazam delivery failing), `compare` (once a UTC day the newest
-  likes are read through both Spotify routes and must agree, read twice before reporting)
+  likes are read through both Spotify routes and must agree, read twice before reporting),
+  `plays` (listening history not saved for an hour)
   and `spogo` (once a week, a new release of the tool the web route was ported from).
-  `live`, `sync`, `compare` and `spogo` are pinged on every good run; the others only
+  `live`, `sync`, `plays`, `compare` and `spogo` are pinged on every good run; the others only
   when they recover, plus an hourly keepalive from the sync while they are not failing.
 - Streaks and the daily and weekly marks live in `music-sync/alerts.json.gz`. Alerting
   never raises into the work it watches, and with `HEALTHCHECKS` unset it does nothing.
@@ -545,6 +566,7 @@ src/core/
   capture.py                  /capture: resolve a Shazam result, add to inbox, record the edge
   lane.py                     how the live lane and the sync step back for each other
   sorting.py                  one new song into every smart playlist it matches
+  plays.py                    listening history: collect, count, load exports
   quota.py                    Spotify limits per endpoint group, daily request counts
   spotify_cache.py            what Spotify last returned; reads only what changed
   outbox.py                   provenance rows waiting for the hub
@@ -573,6 +595,7 @@ scripts/
   capture_clients.py          capture client issue/revoke (`just clients ...`)
   healthchecks.py             create or update the Healthchecks.io checks from core/alerts.py
   backfill_derive.py          enrichment backfill through the hub derivation API
+  plays.py                    load a Spotify listening-history export
   followed_artists.py         read-only followed-artist receipt
 tests/                        pytest
 ```

@@ -1340,6 +1340,9 @@ def cron_at(monkeypatch, minute):
             return cls(2030, 1, 1, 0, minute, tzinfo=tz)
 
     monkeypatch.setattr(dt, "datetime", Clock)
+    collected = []
+    monkeypatch.setattr(app.collect_plays, "spawn", lambda: collected.append(minute))
+    return collected
 
 
 @pytest.mark.parametrize("minute,checks", [(0, 1), (7, 0), (10, 1), (41, 0)])
@@ -1351,9 +1354,9 @@ def test_the_sync_check_runs_every_ten_minutes(monkeypatch, minute, checks):
     monkeypatch.setattr(
         app.worker, "spawn", lambda *a: calls.append(a) or SimpleNamespace(object_id="fc-test")
     )
-    cron_at(monkeypatch, minute)
+    collected = cron_at(monkeypatch, minute)
     app.reconcile_cron.get_raw_f()()
-    assert len(calls) == checks
+    assert len(calls) == len(collected) == checks
 
 
 def test_quick_likes_worker_uses_workspace_settings_and_explicit_dry_run(settings, monkeypatch):

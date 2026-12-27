@@ -91,6 +91,8 @@ def _run(dry_run: bool, workspace: str = "default", scheduled: bool = False) -> 
                 "errors": [f"Spotify rate limited; retry not before {retry_at}"],
                 "retry_at": retry_at,
             }
+        if not dry_run:
+            _count_plays(settings)
         for _ in range(3):
             log = run.reconcile(settings, dry_run=dry_run, deadline=_budget())
             if log.skipped != [run.OVERTAKEN]:
@@ -136,6 +138,28 @@ def _run(dry_run: bool, workspace: str = "default", scheduled: bool = False) -> 
         "flags": log.flags,
         "errors": log.errors,
     }
+
+
+def _count_plays(settings) -> None:
+    """The day's play counts onto the songs, before the sync that orders by them."""
+    from datetime import datetime, timezone
+
+    from core import mirror, plays
+    from core.hub import Hub, with_read_retries
+
+    try:
+        today = datetime.now(timezone.utc).date().isoformat()
+        held = plays.status(settings)
+        if held["counted_on"] == today or not (held["export_end"] or held["latest"]):
+            return
+        hub = with_read_retries(Hub(settings.soma_hub_url, settings.soma_hub_token))
+        songs = mirror.load_mirror(hub, cache=mirror.load_cache(settings)).songs
+        changed = plays.count(settings, hub, songs, today)
+        structlog.get_logger().info("plays_counted", changed=changed)
+    except Exception as exc:  # yesterday's counts still order the playlist
+        structlog.get_logger().error(
+            "plays_count_failed", error_type=type(exc).__name__, **getattr(exc, "diagnostic", {})
+        )
 
 
 WORKER_TIMEOUT = 3600
@@ -239,7 +263,7 @@ def _note_failure(exc: Exception, where: str) -> None:
 
 
 # One cron slot: every minute the live lane checks recent likes and sorts what arrived;
-# every ten minutes the worker sees whether a sync is due.
+# every ten minutes the worker sees whether a sync is due and the last plays are collected.
 @app.function(image=image, schedule=modal.Cron("* * * * *"), timeout=60, scaledown_window=2)
 def reconcile_cron():
     from datetime import datetime, timezone
@@ -248,7 +272,43 @@ def reconcile_cron():
     _spawn_drain(now.isoformat())
     if now.minute % 10:
         return None
+    try:
+        collect_plays.spawn()
+    except Exception as exc:  # the list still holds these plays in ten minutes
+        structlog.get_logger().error("plays_spawn_failed", error_type=type(exc).__name__)
     return {"call_id": worker.spawn("reconcile", {"all_workspaces": True}).object_id}
+
+
+@app.function(image=image, secrets=secrets, max_containers=1, timeout=120, region=REGION)
+@modal.concurrent(max_inputs=1)
+def collect_plays():
+    """Listening history (core/plays.py), apart from both lanes: it writes no playlist, and
+    its failures hold up nothing."""
+    from core import alerts, plays
+    from core.config import Settings
+    from core.hub import Hub
+    from core.spotify_client import connect
+
+    settings = Settings()
+    try:
+        out = plays.poll(
+            settings,
+            connect(settings, role="plays", max_429_retries=0),
+            Hub(settings.soma_hub_url, settings.soma_hub_token),
+        )
+        structlog.get_logger().info("plays_collected", **out)
+        alerts.ok("plays")
+        return out
+    except Exception as exc:
+        status = exc.response.status_code if isinstance(exc, httpx.HTTPStatusError) else None
+        detail = {"error_type": type(exc).__name__, **getattr(exc, "diagnostic", {})}
+        if status:
+            detail["status"] = status
+        structlog.get_logger().error("plays_failed", **detail)
+        alerts.fail("plays", " ".join(f"{k}={v}" for k, v in detail.items()))
+        return {"error": type(exc).__name__}
+    finally:
+        alerts.flush(settings)
 
 
 def _quick_likes(body):
@@ -858,6 +918,16 @@ def _rules(body: dict):
         return JSONResponse({"ok": False, "message": str(exc)}, status_code=422)
 
 
+def _plays(body: dict):
+    """`status`, or `export`: the counted Spotify export (scripts/plays.py)."""
+    from core import plays
+
+    settings = _settings(body)
+    if body.get("action") == "export":
+        return plays.load_export(settings, body["tally"])
+    return plays.status(settings)
+
+
 def _recognitions(body: dict):
     """Create-only import of past recognitions plus the songs Shazam projection."""
     from datetime import datetime, timezone
@@ -907,6 +977,7 @@ ROLLOUT = {
     "package": _package,
     "rules": _rules,
     "recognitions": _recognitions,
+    "plays": _plays,
 }
 
 

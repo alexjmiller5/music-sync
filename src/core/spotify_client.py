@@ -217,6 +217,10 @@ class SpotifyClient:
             raise ValueError("Spotify pagination: invalid or repeated followed artist identity")
         return rows
 
+    def get_recent_plays(self) -> dict:
+        """The last 50 plays of 30 seconds or more, newest first; Spotify lists no others."""
+        return self._get(f"{API}/v1/me/player/recently-played", {"limit": 50})
+
     def get_track(self, track_id: str, market: str) -> dict:
         return self._get(f"{API}/v1/tracks/{track_id}", {"market": market})
 

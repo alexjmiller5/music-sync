@@ -29,6 +29,9 @@ class Song:
     # When it last left New songs (aged out or removed by hand): it stays out until it
     # comes your way again.
     new_songs_left_at: str | None = None
+    # Plays of every version of the song, on one version's row (core/plays.py).
+    play_count: int | None = None
+    last_played_at: str | None = None
 
 
 @dataclass

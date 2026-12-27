@@ -160,6 +160,16 @@ def test_latest_likes_drops_its_oldest_and_ignores_an_older_like(settings, liked
     assert removed == ([("remove", "TOP", ["spotify:track:t0"])] if changes else [])
 
 
+def test_a_most_played_rule_waits_for_the_sync(settings):
+    ref = {"v": 1, "matches_rule_ids_any": ["TOP"]}
+    hub = Hub(extra=[smart("TOP", {"v": 1, "most_played": 2}), smart("REF", ref)])
+    hub.tables["songs"][0]["play_count"] = 1
+    sp = FakeSpotify([song()])
+    sorting.enqueue(settings, ISRC, song())
+    assert sort(settings, hub, sp)["sorted"] == 1
+    assert adds(sp) and not {"TOP", "REF"} & set(adds(sp))
+
+
 def pending(settings, value):
     archive.put(settings, archive.pending_key(settings), gzip.compress(json.dumps(value).encode()))
 

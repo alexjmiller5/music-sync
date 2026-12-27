@@ -33,6 +33,7 @@ KEYS = {
     "liked_after",
     "latest_likes",
     "latest_arrivals",
+    "most_played",
     "matches_rule_ids_any",
     "not_matches_rule_ids",
 }
@@ -60,6 +61,10 @@ def validate(rule: dict) -> None:
         type(rule["latest_likes"]) is int and rule["latest_likes"] > 0
     ):
         raise RuleError("latest_likes: positive integer required")
+    if "most_played" in rule and not (
+        type(rule["most_played"]) is int and rule["most_played"] > 0 and "latest_likes" not in rule
+    ):
+        raise RuleError("most_played: positive integer, not beside latest_likes")
     if "latest_arrivals" in rule and not (
         type(rule["latest_arrivals"]) is int and rule["latest_arrivals"] > 0 and len(rule) == 2
     ):
@@ -158,6 +163,8 @@ def describe(rule: dict, synced: str, playlist_names: dict[str, str] | None = No
     seg = ["smart"]
     if "latest_likes" in rule:
         seg.append(f"latest {rule['latest_likes']} likes")
+    if "most_played" in rule:
+        seg.append(f"{rule['most_played']} most played")
     for key, label in (
         ("in_playlist_ids_any", "in: "),
         ("not_in_playlist_ids", "not in: "),
@@ -224,7 +231,8 @@ def load_sqlite(
         CREATE TABLE playlists (id TEXT PRIMARY KEY, name TEXT, kind TEXT, rule TEXT, deleted_at TEXT);
         CREATE TABLE songs (id TEXT PRIMARY KEY, liked INT, liked_at TEXT, first_year INT,
             deezer_genres TEXT, mb_tags TEXT, artists TEXT, first_seen TEXT, spotify_ids TEXT,
-            shazam_last_at TEXT, found_at TEXT, new_songs_left_at TEXT, deleted_at TEXT);
+            shazam_last_at TEXT, found_at TEXT, new_songs_left_at TEXT, play_count INT,
+            deleted_at TEXT);
         CREATE TABLE playlist_songs (id TEXT, playlist_id TEXT, song_id TEXT, added_at TEXT, deleted_at TEXT);
         CREATE TABLE provenance (to_kind TEXT, to_ref TEXT, rel TEXT, from_kind TEXT, deleted_at TEXT);
     """)
@@ -236,7 +244,7 @@ def load_sqlite(
         ],
     )
     db.executemany(
-        "INSERT INTO songs VALUES (?,?,?,?,?,?,?,?,?,?,?,?,NULL)",
+        "INSERT INTO songs VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,NULL)",
         [
             (
                 s.id,
@@ -253,6 +261,7 @@ def load_sqlite(
                 s.shazam_last_at,
                 s.found_at,
                 s.new_songs_left_at,
+                s.play_count,
             )
             for s in mirror.songs.values()
         ],

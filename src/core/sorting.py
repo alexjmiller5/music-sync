@@ -37,12 +37,12 @@ def _stamp(now: datetime) -> str:
     return now.astimezone(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
 
-def needs_lookup(rule: dict, smart: dict[str, dict]) -> bool:
-    """Whether a rule, or one it references, reads genres or years. Runs after
+def reads(rule: dict, smart: dict[str, dict], keys: set[str]) -> bool:
+    """Whether a rule, or one it references, uses any of these keys. Runs after
     evaluation, which has already refused reference cycles."""
     refs = [*rule.get("matches_rule_ids_any", []), *rule.get("not_matches_rule_ids", [])]
-    return bool(rule.keys() & LOOKUPS) or any(
-        needs_lookup(smart[ref], smart) for ref in refs if ref in smart
+    return bool(rule.keys() & keys) or any(
+        reads(smart[ref], smart, keys) for ref in refs if ref in smart
     )
 
 
@@ -119,7 +119,9 @@ def _sort(settings, spotify, hub, now, key, marker) -> bool:
             or pid in projected
             or pid in marker.get("tried", [])
             or (p.pinned == 0 and p.expires_at and p.expires_at < _stamp(now))
-            or (not complete and needs_lookup(p.rule, smart))
+            or (not complete and reads(p.rule, smart, LOOKUPS))
+            # One song cannot tell its rank among all the others; the sync places it.
+            or reads(p.rule, smart, {"most_played"})
         ):
             continue
         removed = []
