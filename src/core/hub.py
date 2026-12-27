@@ -343,24 +343,27 @@ class Hub:
                     .replace("+00:00", "Z")
                 )
             groups[tuple(sorted(row))].append(row)
-        total, rejected = 0, []
+        total = 0
         for keys, group in groups.items():
-            for i in range(0, len(group), PUSH_CHUNK):
+            todo = [group[i : i + PUSH_CHUNK] for i in range(0, len(group), PUSH_CHUNK)]
+            while todo:
+                part = todo.pop(0)
                 out = self._post(
-                    "/v1/rows/push",
-                    {"table": table, "columns": list(keys), "rows": group[i : i + PUSH_CHUNK]},
+                    "/v1/rows/push", {"table": table, "columns": list(keys), "rows": part}
                 )
                 total += out["upserted"]
-                rejected += out.get("rejected", [])
-                if rejected:
+                rejected = out.get("rejected", [])
+                # The hub refuses rows it has no room for in one request: send them in halves.
+                again = {r.get("id") for r in rejected if r.get("rule") == "write-budget"}
+                if len(part) > 1 and rejected and all(r.get("id") in again for r in rejected):
+                    left = [row for row in part if row["id"] in again]
+                    mid = (len(left) + 1) // 2
+                    todo[:0] = [half for half in (left[:mid], left[mid:]) if half]
+                elif rejected:
                     raise HubError(
                         f"{table}: {len(rejected)} rejected, first: {rejected[0]}",
                         rejected=rejected,
                     )
-        if rejected:
-            raise HubError(
-                f"{table}: {len(rejected)} rejected, first: {rejected[0]}", rejected=rejected
-            )
         return {"upserted": total, "rejected": []}
 
     def append(self, stream: str, records: list[dict]) -> None:

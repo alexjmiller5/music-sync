@@ -158,6 +158,31 @@ def test_push_rejects_invalid_or_naive_spotify_dates_before_sending(value):
     assert bodies == []
 
 
+def test_push_halves_rows_the_hub_has_no_room_for():
+    landed, sizes = [], []
+
+    def handler(req):
+        rows = json.loads(req.content)["rows"]
+        sizes.append(len(rows))
+        fits, rest = rows[:2], rows[2:]
+        landed.extend(r["id"] for r in fits)
+        rejected = [{"id": r["id"], "col": None, "rule": "write-budget"} for r in rest]
+        return httpx.Response(200, json={"upserted": len(fits), "rejected": rejected})
+
+    out = make(handler).push("songs", [{"id": str(n)} for n in range(9)])
+    assert out == {"upserted": 9, "rejected": []}
+    assert sorted(landed) == [str(n) for n in range(9)] and sizes[0] == 9
+
+
+def test_push_raises_when_one_row_alone_is_too_big():
+    def handler(req):
+        rejected = [{"id": "A", "col": None, "rule": "write-budget"}]
+        return httpx.Response(200, json={"upserted": 0, "rejected": rejected})
+
+    with pytest.raises(HubError):
+        make(handler).push("songs", [{"id": "A"}])
+
+
 def test_push_raises_on_rejection():
     def handler(req):
         return httpx.Response(
