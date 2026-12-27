@@ -130,6 +130,7 @@ def _run(dry_run: bool, workspace: str = "default", scheduled: bool = False) -> 
         return {"errors": errors}
     if not dry_run:
         _send_evidence(settings)
+        log.errors += _sync_folders(settings)
     return {
         "summary": log.summary(),
         "applied": dict(log.applied),
@@ -138,6 +139,25 @@ def _run(dry_run: bool, workspace: str = "default", scheduled: bool = False) -> 
         "flags": log.flags,
         "errors": log.errors,
     }
+
+
+def _sync_folders(settings) -> list[str]:
+    """Playlist folders between Soma and Spotify; a failure waits for the next sync."""
+    from core import folders
+    from core.hub import Hub, with_read_retries
+    from core.spotify_client import connect
+
+    if not (settings.spotify_sp_dc and settings.spotify_sp_t):  # only the web route has folders
+        return []
+    try:
+        hub = with_read_retries(Hub(settings.soma_hub_url, settings.soma_hub_token))
+        out = folders.sync(settings, connect(settings, role="sync"), hub)
+        structlog.get_logger().info("folders_synced", **out)
+        return []
+    except Exception as exc:
+        detail = {"error_type": type(exc).__name__, **getattr(exc, "diagnostic", {})}
+        structlog.get_logger().error("folders_failed", **detail)
+        return [f"playlist folders not synced: {type(exc).__name__}"]
 
 
 def _count_plays(settings) -> None:

@@ -75,6 +75,13 @@ def _listing(uri: str, body: dict) -> dict:
     }
 
 
+def _delta(revision: str, ops: list[dict]) -> dict:
+    return {
+        "baseRevision": revision,
+        "deltas": [{"ops": ops, "info": {"source": {"client": "WEBPLAYER"}}}],
+    }
+
+
 def _second(iso: str) -> str:
     """The official API truncates to whole seconds."""
     return iso[:19] + "Z"
@@ -244,7 +251,7 @@ class WebClient(SpotifyClient):
             for i, t, row in zip(ids, tracks, rows)
         ]
 
-    def _library(self) -> list[dict]:
+    def _library_body(self) -> dict:
         user = self.me()["id"]
         fields = "revision,length,attributes,timestamp,owner"
         body = self.web.request(
@@ -253,6 +260,11 @@ class WebClient(SpotifyClient):
         items, details = body["contents"]["items"], body["contents"]["metaItems"]
         if len(items) != body["length"] or len(details) != len(items):
             raise ValueError("Spotify web player: incomplete library")
+        return body
+
+    def _library(self) -> list[dict]:
+        contents = self._library_body()["contents"]
+        items, details = contents["items"], contents["metaItems"]
         return [
             _listing(item["uri"], detail)
             for item, detail in zip(items, details)
@@ -267,6 +279,16 @@ class WebClient(SpotifyClient):
 
     def get_playlists(self) -> list[dict]:
         return self._route(self._library, super().get_playlists)
+
+    def get_library_list(self) -> tuple[str, list[str]] | None:
+        """The sidebar as one flat list with folder markers, and its revision. The official
+        API knows no folders: None while the web route is closed."""
+
+        def web():
+            body = self._library_body()
+            return body["revision"], [item["uri"] for item in body["contents"]["items"]]
+
+        return self._route(web, lambda: None)
 
     def get_playlist(self, playlist_id: str) -> dict:
         return self._route(
@@ -343,11 +365,20 @@ class WebClient(SpotifyClient):
         return self.web.request(
             "POST",
             f"/playlist/v2/playlist/{playlist_id}/changes",
-            json={
-                "baseRevision": revision,
-                "deltas": [{"ops": ops, "info": {"source": {"client": "WEBPLAYER"}}}],
-            },
+            json=_delta(revision, ops),
         )["revision"]
+
+    def edit_library_list(self, revision: str, ops: list[dict]) -> None:
+        """Folder edits against the revision just read (core/folders.py plans them)."""
+
+        def refused():
+            raise NotSent("the web player did not take the folder edit")
+
+        def web():
+            path = f"/playlist/v2/user/{self.me()['id']}/rootlist/changes"
+            self.web.request("POST", path, json=_delta(revision, ops))
+
+        self._route(web, refused, write=True)
 
     def _edit(self, playlist_id: str, plan, official):
         return self._route(lambda: self._change(playlist_id, plan), official, write=True)

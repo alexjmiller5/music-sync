@@ -9,7 +9,7 @@ import pytest
 from core import archive, quota
 from core.spotify_client import SpotifyClient, connect
 from core.web_client import SESSION_KEY, WebClient
-from core.web_session import FALLBACK, WebSession, one_time_code
+from core.web_session import FALLBACK, NotSent, WebSession, one_time_code
 from tests.gate_store import GateStore
 
 A, B, C = ("4y1LsJpmMti1PfRQV9AWWe", "7hQJA50XrCWABAu5v6QZ4i", "6kopmMZiyLmw7h66uXcXR7")
@@ -72,6 +72,9 @@ class Web:
             return httpx.Response(200, json=self.metadata(path))
         if path.endswith("/rootlist"):
             return httpx.Response(200, json=self.rootlist())
+        if path.endswith("/rootlist/changes"):
+            self.library_edit = path, json.loads(request.content)
+            return httpx.Response(200, json={"revision": "root2"})
         if path.endswith("/changes"):
             self.apply(json.loads(request.content))
         return httpx.Response(200, json=self.contents())
@@ -87,6 +90,7 @@ class Web:
 
     def rootlist(self):
         return {
+            "revision": "root1",
             "length": 2,
             "contents": {
                 "items": [{"uri": "spotify:start-group:x:folder"}, {"uri": "spotify:playlist:P"}],
@@ -280,6 +284,22 @@ def test_edits_are_atomic_and_return_the_new_snapshot(configured, web):
     assert web.liked == [C, B, A]
     spotify.unlike([URI(B)])
     assert web.liked == [C, A]
+    assert web.official == []
+
+
+def test_folders_exist_only_on_the_web_route(configured, web):
+    spotify = client(configured, web)
+    uris = ["spotify:start-group:x:folder", "spotify:playlist:P"]
+    assert spotify.get_library_list() == ("root1", uris)
+    ops = [{"kind": "MOV", "mov": {"fromIndex": 1, "length": 1, "toIndex": 0}}]
+    spotify.edit_library_list("root1", ops)
+    path, body = web.library_edit
+    assert path == "/playlist/v2/user/me/rootlist/changes"
+    assert body["baseRevision"] == "root1" and body["deltas"][0]["ops"] == ops
+    web.fail["rootlist"] = httpx.Response(400)
+    assert spotify.get_library_list() is None
+    with pytest.raises(NotSent):
+        spotify.edit_library_list("root1", ops)
     assert web.official == []
 
 

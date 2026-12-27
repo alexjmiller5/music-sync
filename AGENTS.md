@@ -261,7 +261,8 @@ runs in tests, locally, or on any future platform.
   Spotify app itself) - never soma. The hourly sync is what mirrors
   those Spotify changes into the catalog. Playlist kind/rule/pinned/expiry
   and cover changes go through `just rules` (`core/smart.py`, `core/covers.py`
-  in the worker); there is no agent write exception for those columns.
+  in the worker); there is no agent write exception for those columns. Playlist folders
+  are the exception (see Playlist folders).
 - **Playlist covers** (`core/covers.py`) live in soma: `playlists.cover_file` is
   a retained JPEG at `raw/spotify-covers/<playlist id>/<sha256>.jpg`,
   `cover_sha256` its hash (written together by `just rules cover <id>
@@ -463,6 +464,21 @@ runs in tests, locally, or on any future platform.
   Follow `docs/observed-metadata-rollout.md` with deployment/capture downtime
   approval, preserve historical provenance options and leave cron disabled.
 
+## Playlist folders
+
+- The Soma table `playlist_folders` (`name`, `parent_id`) and `playlists.folder_id` are the
+  one place agents DO write Soma for this app: add, rename, move or soft-delete a folder
+  row, or set a playlist's `folder_id`, and the next sync applies it to Spotify. After
+  `just rules create`, set `folder_id` (an artist's smart playlist goes in "Artists").
+- `core/folders.py` runs after each owner sync, through the web route only (the official
+  API has no folders). It compares Soma and Spotify with what both showed last time
+  (`music-sync/folders/<workspace>.json.gz`): an edit on either side reaches the other, and
+  Soma wins when both changed the same thing. Without that state Spotify is taken over.
+- Only folder markers are added or removed and playlists are only moved, checked by
+  replaying the edit before it is sent, so it can never unfollow a playlist. Playlists
+  Music Sync does not track stay where they are. A deleted folder's contents move up one
+  level; a missing Soma row deletes nothing. Order is Spotify's.
+
 ## Listening history
 
 - `core/plays.py` is apart from both lanes. The cron spawns `collect_plays` (its own
@@ -567,6 +583,7 @@ src/core/
   lane.py                     how the live lane and the sync step back for each other
   sorting.py                  one new song into every smart playlist it matches
   plays.py                    listening history: collect, count, load exports
+  folders.py                  playlist folders, kept the same in Soma and Spotify
   quota.py                    Spotify limits per endpoint group, daily request counts
   spotify_cache.py            what Spotify last returned; reads only what changed
   outbox.py                   provenance rows waiting for the hub
