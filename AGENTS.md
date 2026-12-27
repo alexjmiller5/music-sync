@@ -470,7 +470,7 @@ runs in tests, locally, or on any future platform.
   (the owner's) and `followed_playlists` (Spotify's and other people's: name, owner and
   folder only, never songs) are the one place agents DO write Soma for this app: add, rename, move or soft-delete a folder
   row, or set a playlist's `folder_id`, and the next sync applies it to Spotify. After
-  `just rules create`, set `folder_id` (an artist's smart playlist goes in "Artists").
+  `just rules create`, set `folder_id` (an artist's smart playlist goes in the folder `006db1686397711e`, Artists).
 - `core/folders.py` runs after each owner sync, through the web route only (the official
   API has no folders). It compares Soma and Spotify with what both showed last time
   (`music-sync/folders/<workspace>.json.gz`): an edit on either side reaches the other, and
