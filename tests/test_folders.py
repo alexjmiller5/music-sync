@@ -35,9 +35,12 @@ LIBRARY = [
 class Spotify:
     def __init__(self, uris):
         self.uris, self.revision, self.writes = list(uris), 1, 0
+        self.names = {"followed": "Followed", "theirs": "Theirs"}
 
     def get_library_list(self):
-        return f"r{self.revision}", list(self.uris)
+        there = {u.split(":")[2] for u in self.uris if u.startswith("spotify:playlist:")}
+        made = {p: {"name": self.names.get(p), "owner": "x"} for p in ("followed", "theirs")}
+        return f"r{self.revision}", list(self.uris), {p: a for p, a in made.items() if p in there}
 
     def edit_library_list(self, revision, ops):
         assert revision == f"r{self.revision}"
@@ -69,6 +72,7 @@ class Hub:
     def __init__(self, *playlists):
         self.tables = {
             "playlist_folders": {},
+            "followed_playlists": {},
             "playlists": {p: {"id": p, "folder_id": None, "deleted_at": None} for p in playlists},
         }
 
@@ -142,6 +146,38 @@ def test_a_spotify_edit_reaches_soma(world):
     assert hub.folders == {GEN: ("Genres", None), "mine": ("Ours", None)}
     assert hub.placed["miguel"] == GEN and hub.placed["drake"] == "mine"
     assert spotify.writes == 1
+
+
+def test_followed_playlists_are_listed_and_filed(world):
+    spotify, hub, sync = world
+    rows = hub.tables["followed_playlists"]
+    assert rows["theirs"] == {
+        "id": "theirs",
+        "name": "Theirs",
+        "owner": "x",
+        "folder_id": OLD,
+        "deleted_at": None,
+    }
+    hub.push("followed_playlists", [{"id": "followed", "folder_id": ART}])
+    spotify.names["theirs"] = None
+    sync()
+    assert spotify.tree[1]["followed"] == ART
+    assert rows["theirs"]["name"] == "Unavailable"
+    assert sync() == {"spotify": 0, "soma": 0}
+
+
+def test_a_playlist_removed_in_spotify_is_marked_deleted(world):
+    spotify, hub, sync = world
+    spotify.uris = [u for u in spotify.uris if u not in (pl("drake"), pl("theirs"))]
+    sync()
+    assert hub.tables["playlists"]["drake"]["deleted_at"]
+    assert hub.tables["followed_playlists"]["theirs"]["deleted_at"]
+    assert not hub.tables["playlists"]["gone"]["deleted_at"]  # was never in the library
+    assert sync() == {"spotify": 0, "soma": 0}
+    spotify.uris.insert(0, pl("theirs"))  # followed again
+    sync()
+    row = hub.tables["followed_playlists"]["theirs"]
+    assert (row["deleted_at"], row["folder_id"]) == (None, None)
 
 
 def test_soma_wins_when_both_moved_a_playlist(world):

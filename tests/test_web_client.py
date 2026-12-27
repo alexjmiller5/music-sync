@@ -290,7 +290,9 @@ def test_edits_are_atomic_and_return_the_new_snapshot(configured, web):
 def test_folders_exist_only_on_the_web_route(configured, web):
     spotify = client(configured, web)
     uris = ["spotify:start-group:x:folder", "spotify:playlist:P"]
-    assert spotify.get_library_list() == ("root1", uris)
+    assert spotify.get_library_list() == ("root1", uris, {})
+    web.contents = lambda made=web.contents: {**made(), "ownerUsername": "you"}
+    assert spotify.get_library_list()[2] == {"P": {"name": "p", "owner": "you"}}
     ops = [{"kind": "MOV", "mov": {"fromIndex": 1, "length": 1, "toIndex": 0}}]
     spotify.edit_library_list("root1", ops)
     path, body = web.library_edit

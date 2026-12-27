@@ -1,10 +1,13 @@
-"""Playlist folders: the Soma table `playlist_folders` and `playlists.folder_id`, kept the
-same as the folders in Spotify's sidebar.
+"""Playlist folders: the Soma table `playlist_folders` and the `folder_id` of `playlists`
+(the owner's) and `followed_playlists` (everyone else's), kept the same as the folders in
+Spotify's sidebar.
 
 Either side can change them. What both showed after the last sync tells a Soma edit from a
 Spotify one; when both changed the same thing, Soma wins. Only folder markers are ever
 added or removed, playlists are only moved, so no edit here can lose a playlist. Spotify
 decides the order inside a folder; Soma holds none.
+
+A playlist leaves the library only in Spotify; its Soma row is then marked deleted here.
 
 Spotify's library is one flat list where a folder is a start and an end marker. Only the
 web player's route can read or edit it.
@@ -163,14 +166,22 @@ def sync(settings, spotify, hub) -> dict:
     library = spotify.get_library_list()
     if library is None:  # no web route, or it is closed: folders wait for the next sync
         return {"skipped": True}
-    revision, uris = library
+    revision, uris, followed = library
     there, placed = tree(uris)
     rows = hub.scan("playlist_folders", ["id", "name", "parent_id", "deleted_at"])
-    lists = {
+    own = {
         r["id"]: r["folder_id"]
         for r in hub.scan("playlists", ["id", "folder_id", "deleted_at"])
-        if not r["deleted_at"] and r["id"] in placed
+        if not r["deleted_at"]
     }
+    others = {
+        r["id"]: r
+        for r in hub.scan("followed_playlists", ["id", "name", "owner", "folder_id", "deleted_at"])
+        if not r["deleted_at"]
+    }
+    followed = {pid: about for pid, about in followed.items() if pid not in own}
+    lists = {pid: fid for pid, fid in own.items() if pid in placed}
+    lists |= {pid: others[pid]["folder_id"] if pid in others else None for pid in followed}
     raw = archive.get(settings, _key(settings))
     state = json.loads(gzip.decompress(raw)) if raw else None
     # The first sync has nothing to compare with, so Spotify's folders are taken over.
@@ -180,7 +191,8 @@ def sync(settings, spotify, hub) -> dict:
     for r in rows:
         parent = spotify_id(r["parent_id"])
         soma[spotify_id(r["id"])] = None if r["deleted_at"] else (_name(r["name"]), parent)
-    wanted = merge(held, state["playlists"] if state else held, {p: placed[p] for p in held})
+    last = {pid: state["playlists"].get(pid) for pid in held} if state else held
+    wanted = merge(held, last, {pid: placed[pid] for pid in held})
     folders, wanted = settle(merge(soma, base, there), wanted, {**base, **there})
 
     ops = edits(uris, folders, wanted)
@@ -199,10 +211,20 @@ def sync(settings, spotify, hub) -> dict:
     moved = [
         {"id": pid, "folder_id": ids.get(fid, fid)}
         for pid, fid in wanted.items()
-        if lists[pid] != ids.get(fid, fid)
+        if pid in own and own[pid] != ids.get(fid, fid)
     ]
+    # Only a playlist the library held last time was removed from it.
+    seen = state["playlists"] if state else {}
+    moved += [{"id": p, "deleted_at": now} for p in own if p in seen and p not in placed]
+    listed = [{"id": p, "deleted_at": now} for p in others if p not in followed]
+    for pid, about in followed.items():
+        row = {k: v or "Unavailable" for k, v in about.items()}
+        row["folder_id"] = ids.get(wanted[pid], wanted[pid])
+        if pid not in others or any(others[pid][k] != v for k, v in row.items()):
+            listed.append({"id": pid, **row, "deleted_at": None})
     hub.push("playlist_folders", changed)
     hub.push("playlists", moved)
+    hub.push("followed_playlists", listed)
     state = {"folders": folders, "playlists": wanted}
     archive.put(settings, _key(settings), gzip.compress(json.dumps(state).encode()))
-    return {"spotify": len(ops), "soma": len(changed) + len(moved)}
+    return {"spotify": len(ops), "soma": len(changed) + len(moved) + len(listed)}

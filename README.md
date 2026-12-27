@@ -475,14 +475,16 @@ rule against the current catalog and writes the playlists row itself; agents
 no longer write `playlists.rule`, `kind`, `pinned` or `expires_at` directly.
 
 **Playlist folders.** The folders in Spotify's sidebar are rows of the Soma table
-`playlist_folders`, and `playlists.folder_id` says which one holds a playlist. Change them
+`playlist_folders`, and `folder_id` says which one holds a playlist: on `playlists` for
+yours, on `followed_playlists` for the ones Spotify or other people made. Change them
 in Soma or in Spotify; the hourly sync carries each change to the other side, and Soma wins
 when both changed the same thing. For example, a new folder with a playlist in it:
 
     echo '[{"id":"running","name":"Running"}]' | soma insert playlist_folders
     soma sql "UPDATE playlists SET folder_id='running' WHERE id='<playlist id>'" && soma sync
 
-Deleting a folder never deletes playlists: they move up one level. This needs the web
+Deleting a folder never deletes playlists: they move up one level. Remove a
+playlist in Spotify and its Soma row is marked deleted. This needs the web
 player sign-in, because Spotify's official API has no folders.
 
 **Listening history.** Every ten minutes Music Sync reads the last 50 plays Spotify

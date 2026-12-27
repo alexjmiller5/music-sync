@@ -280,13 +280,21 @@ class WebClient(SpotifyClient):
     def get_playlists(self) -> list[dict]:
         return self._route(self._library, super().get_playlists)
 
-    def get_library_list(self) -> tuple[str, list[str]] | None:
-        """The sidebar as one flat list with folder markers, and its revision. The official
-        API knows no folders: None while the web route is closed."""
+    def get_library_list(self) -> tuple[str, list[str], dict[str, dict]] | None:
+        """The sidebar as one flat list with folder markers, its revision, and the name and
+        owner of each playlist somebody else made. The official API knows no folders: None
+        while the web route is closed."""
 
         def web():
             body = self._library_body()
-            return body["revision"], [item["uri"] for item in body["contents"]["items"]]
+            uris = [item["uri"] for item in body["contents"]["items"]]
+            me, followed = self.me()["id"], {}
+            for uri, detail in zip(uris, body["contents"]["metaItems"]):
+                owner = detail.get("ownerUsername")
+                if uri.startswith("spotify:playlist:") and owner != me:
+                    name = (detail.get("attributes") or {}).get("name")
+                    followed[uri.split(":")[2]] = {"name": name, "owner": owner}
+            return body["revision"], uris, followed
 
         return self._route(web, lambda: None)
 

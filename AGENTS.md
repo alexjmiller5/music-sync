@@ -466,8 +466,9 @@ runs in tests, locally, or on any future platform.
 
 ## Playlist folders
 
-- The Soma table `playlist_folders` (`name`, `parent_id`) and `playlists.folder_id` are the
-  one place agents DO write Soma for this app: add, rename, move or soft-delete a folder
+- The Soma table `playlist_folders` (`name`, `parent_id`) and the `folder_id` of `playlists`
+  (the owner's) and `followed_playlists` (Spotify's and other people's: name, owner and
+  folder only, never songs) are the one place agents DO write Soma for this app: add, rename, move or soft-delete a folder
   row, or set a playlist's `folder_id`, and the next sync applies it to Spotify. After
   `just rules create`, set `folder_id` (an artist's smart playlist goes in "Artists").
 - `core/folders.py` runs after each owner sync, through the web route only (the official
@@ -475,8 +476,9 @@ runs in tests, locally, or on any future platform.
   (`music-sync/folders/<workspace>.json.gz`): an edit on either side reaches the other, and
   Soma wins when both changed the same thing. Without that state Spotify is taken over.
 - Only folder markers are added or removed and playlists are only moved, checked by
-  replaying the edit before it is sent, so it can never unfollow a playlist. Playlists
-  Music Sync does not track stay where they are. A deleted folder's contents move up one
+  replaying the edit before it is sent, so it can never unfollow a playlist. A
+  playlist leaves the library only in Spotify; the next sync marks its Soma row deleted,
+  if the library held it last time. A deleted folder's contents move up one
   level; a missing Soma row deletes nothing. Order is Spotify's.
 
 ## Listening history
