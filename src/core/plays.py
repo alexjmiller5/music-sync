@@ -20,6 +20,7 @@ from core import archive
 from core.model import Song
 
 STREAM = "spotify_plays"
+BATCH = 100  # songs rows per request; a larger one overloads Soma's database
 MIN_MS = 30_000  # Spotify's own list of recent plays starts here too
 
 _VERSION = r"""
@@ -221,7 +222,8 @@ def count(settings, hub, songs: dict[str, Song], today: str) -> int:
         for n, at in [now.get(s.id, (None, None))]
         if (n, at) != (s.play_count, s.last_played_at)
     ]
-    hub.push("songs", rows)
+    for i in range(0, len(rows), BATCH):
+        hub.push("songs", rows[i : i + BATCH])
     archive.update(
         settings,
         _key(settings, "recent"),

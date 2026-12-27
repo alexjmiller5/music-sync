@@ -174,6 +174,22 @@ def test_push_halves_rows_the_hub_has_no_room_for():
     assert sorted(landed) == [str(n) for n in range(9)] and sizes[0] == 9
 
 
+def test_the_workers_push_waits_out_an_overloaded_hub(monkeypatch):
+    from core import hub as module
+
+    monkeypatch.setattr(module.time, "sleep", lambda s: None)
+    sent = []
+
+    def handler(req):
+        sent.append(json.loads(req.content)["rows"])
+        if len(sent) == 1:
+            return httpx.Response(503, json={"error": "hub overloaded"})
+        return httpx.Response(200, json={"upserted": 1, "rejected": []})
+
+    module.with_read_retries(make(handler)).push("songs", [{"id": "A"}])
+    assert len(sent) == 2 and sent[0] == sent[1]
+
+
 def test_push_raises_when_one_row_alone_is_too_big():
     def handler(req):
         rejected = [{"id": "A", "col": None, "rule": "write-budget"}]

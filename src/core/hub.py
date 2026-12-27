@@ -9,7 +9,7 @@ import httpx
 
 PUSH_CHUNK = 500
 READ_RETRY_DELAYS = (2, 5)  # transient hub/D1 failures on idempotent page reads
-INSERT_RETRY_DELAYS = (15, 30, 60)  # create-only inserts; D1 overload uses a 10 s window
+INSERT_RETRY_DELAYS = (15, 30, 60)  # repeatable writes; D1 overload uses a 10 s window
 DERIVE_CHUNK = 50
 USER_AGENT = "music-sync/0.1 (+https://github.com/alexjmiller5/music-sync)"
 
@@ -348,8 +348,11 @@ class Hub:
             todo = [group[i : i + PUSH_CHUNK] for i in range(0, len(group), PUSH_CHUNK)]
             while todo:
                 part = todo.pop(0)
-                out = self._post(
-                    "/v1/rows/push", {"table": table, "columns": list(keys), "rows": part}
+                # Safe to repeat: every row carries the timestamp that decides it.
+                out = self._retrying(
+                    "/v1/rows/push",
+                    {"table": table, "columns": list(keys), "rows": part},
+                    self.insert_retries,
                 )
                 total += out["upserted"]
                 rejected = out.get("rejected", [])
