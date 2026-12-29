@@ -150,6 +150,7 @@ def test_curated_auto_like_observation_does_not_enter_inbox(settings, store):
         liked_at=saved["added_at"],
     )
     assert out["ok"] and out["skipped"] == "curated_like"
+    assert any(key.startswith("music-sync/version-queue/") for key in store)
     assert sp.calls == []
 
 

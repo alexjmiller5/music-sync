@@ -9,7 +9,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from core import actions, capture, run
+from core import actions, archive, capture, run
 from core.hub import Hub, HubError
 from tests.hubsim import HubReads
 
@@ -113,6 +113,9 @@ class Spotify:
         )
 
     def search_isrc(self, *args):
+        return []
+
+    def find_tracks(self, *args):
         return []
 
     def me(self):
@@ -488,7 +491,12 @@ def test_capture_raw_archive_precedes_add_and_trim(settings, archive_store, mock
 
     def put(settings, key, data):
         if key.startswith(
-            ("music-sync/mirror-cache/", "music-sync/live-edits/", "music-sync/sort-queue/")
+            (
+                "music-sync/mirror-cache/",
+                "music-sync/live-edits/",
+                "music-sync/sort-queue/",
+                "music-sync/version-queue/",
+            )
         ):
             return original(settings, key, data)
         assert sp.calls == []
@@ -1219,3 +1227,21 @@ def test_successful_full_sync_reanchors_quick_window_without_an_extra_poll(setti
     assert quick_likes._load(settings, quick_likes.key(settings)) == {
         "a": "2026-09-07T00:00:00.000+00:00"
     }
+
+
+def test_a_sync_queues_new_likes_for_an_album_check_and_keeps_a_swapped_songs_like_date(
+    settings, archive_store
+):
+    from core import versions
+
+    sp, hub = Spotify([], liked=False), Store(liked=0, member=False)
+    assert not execute(settings, sp, hub).errors
+    assert archive.keys(settings, "music-sync/version-queue/") == []
+    swapped = "2026-09-08T11:00:00Z"
+    versions._remember(settings, "kept", {"a": {"at": swapped, "liked_at": T}})
+    sp.liked = [raw(added=swapped)]
+    assert not execute(settings, sp, hub).errors
+    song = hub.tables["songs"][A]
+    assert (song["liked"], song["liked_at"]) == (1, T)
+    (key,) = archive.keys(settings, "music-sync/version-queue/")
+    assert json.loads(gzip.decompress(archive.get(settings, key))) == {"isrc": A, "track_id": "a"}

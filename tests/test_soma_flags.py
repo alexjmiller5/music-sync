@@ -253,6 +253,15 @@ def test_review_exception_becomes_one_quiet_task_row(setup):
     assert deliver_reviews(settings, http, [], "2026-10-10") == []
 
 
+def test_a_review_may_bring_its_own_title_and_notes(setup):
+    from core.soma_flags import deliver_reviews
+
+    settings, server, http, _ = setup
+    item = {"id": "version:X", "isrc": "X", "task_title": "Use it?", "notes": "Longer."}
+    (row_id,) = deliver_reviews(settings, http, [item], "2026-10-09")
+    assert (server.rows[row_id]["label"], server.rows[row_id]["body"]) == ("Use it?", "Longer.")
+
+
 CAPTURE = {
     "client_id": "client-1",
     "capture_id": "3d2ed84e-9413-4a4a-a7e1-c596201bf84d",

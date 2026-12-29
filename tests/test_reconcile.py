@@ -1057,6 +1057,14 @@ def test_new_smart_membership_uses_the_original_album_not_lexical_track_id():
     assert [a.uri for a in actions if a.kind == "add_item" and a.playlist_id == "S"] == [
         "spotify:track:zz-original"
     ]
+    # Without an original album the liked copy is used (core/versions.py chose it).
+    edition = item_from_raw(raw("zz-edition", album={"name": "X (Deluxe)", "album_type": "album"}))
+    live.playlists["C"].items[:] = [edition]
+    live.liked[ISRC] = edition
+    actions = reconcile.plan(m, live, NOW)
+    assert [a.uri for a in actions if a.kind == "add_item" and a.playlist_id == "S"] == [
+        "spotify:track:zz-edition"
+    ]
 
 
 @pytest.mark.parametrize("year, rule", [(1971, {"lt": 2000}), (2006, {"gte": 2000})])

@@ -389,7 +389,7 @@ def capture_consumer():
 @modal.concurrent(max_inputs=1)
 def capture_drain(poll_at: str | None = None):
     """The live lane, outside the serialized worker: deliver accepted captures, take new
-    likes (on the cron's tick, `poll_at`), then sort whatever arrived."""
+    likes (on the cron's tick, `poll_at`), prefer album versions, then sort what arrived."""
     import time
     from datetime import datetime, timezone
 
@@ -407,6 +407,7 @@ def capture_drain(poll_at: str | None = None):
         )
         if poll_at:
             _quick_likes({"all_workspaces": True, "scheduled_at": poll_at})
+        _check_versions(deadline)
         _sort_new_songs(deadline)
         if poll_at:
             alerts.ok("live")  # the cron's tick ran to its end
@@ -415,10 +416,31 @@ def capture_drain(poll_at: str | None = None):
         alerts.flush(Settings())
 
 
+def _check_versions(deadline: float) -> None:
+    from datetime import date
+
+    from core import soma_flags, versions
+
+    def drain(settings, spotify, hub, now, deadline):
+        def ask(item):
+            with httpx.Client(timeout=30) as http:
+                soma_flags.deliver_reviews(settings, http, [item], date.today().isoformat())
+
+        return versions.drain(settings, spotify, hub, now, deadline, ask)
+
+    _each_workspace("versions", drain, deadline)
+
+
 def _sort_new_songs(deadline: float) -> None:
+    from core import sorting
+
+    _each_workspace("sorting", sorting.drain, deadline)
+
+
+def _each_workspace(step: str, drain, deadline: float) -> None:
     from datetime import datetime, timezone
 
-    from core import sorting, workspaces
+    from core import workspaces
     from core.config import Settings
     from core.hub import Hub, with_read_retries
     from core.spotify_client import connect
@@ -429,7 +451,7 @@ def _sort_new_songs(deadline: float) -> None:
             settings = workspaces.settings_for(base, wid)
             if not workspaces.reconcile_enabled(settings):
                 continue
-            result = sorting.drain(
+            result = drain(
                 settings,
                 connect(settings, max_429_retries=0),
                 with_read_retries(Hub(settings.soma_hub_url, settings.soma_hub_token)),
@@ -437,10 +459,10 @@ def _sort_new_songs(deadline: float) -> None:
                 deadline,
             )
             if any(result.values()):
-                structlog.get_logger().info("new_songs_sorted", **result)
+                structlog.get_logger().info(f"{step}_done", **result)
         except Exception as exc:
-            structlog.get_logger().error("sort_failed", error_type=type(exc).__name__)
-            _note_failure(exc, "sorting")
+            structlog.get_logger().error(f"{step}_failed", error_type=type(exc).__name__)
+            _note_failure(exc, step)
 
 
 class _CaptureTasks:
@@ -948,6 +970,41 @@ def _plays(body: dict):
     return plays.status(settings)
 
 
+def _versions(body: dict):
+    """`report`: the library lookup so far; `pick`: the owner's answers (scripts/versions.py)."""
+    from core import versions
+    from core.hub import Hub, with_read_retries
+
+    settings = _settings(body)
+    if body.get("action") == "pick":
+        hub = with_read_retries(Hub(settings.soma_hub_url, settings.soma_hub_token))
+        return versions.decide(settings, hub, body["answers"])
+    return versions.report(settings)
+
+
+@app.function(image=image, secrets=secrets, max_containers=1, timeout=WORKER_TIMEOUT, region=REGION)
+@modal.concurrent(max_inputs=1)
+def version_scan(restart: bool = False, workspace: str = "default"):
+    """Looks up the liked songs that are not on an album, beside both lanes: it reads
+    Spotify through the web route only and writes nothing there. Run again to continue."""
+    from datetime import datetime, timezone
+
+    from core import quota, versions
+    from core.hub import Hub, with_read_retries
+    from core.spotify_client import connect
+
+    settings = _settings({"workspace": workspace})
+    return versions.scan(
+        settings,
+        connect(settings, role="sync", max_429_retries=0),
+        with_read_retries(Hub(settings.soma_hub_url, settings.soma_hub_token)),
+        datetime.now(timezone.utc),
+        _budget(),
+        restart=restart,
+        may_read=lambda: quota.web_open(settings, datetime.now(timezone.utc)),
+    )
+
+
 def _recognitions(body: dict):
     """Create-only import of past recognitions plus the songs Shazam projection."""
     from datetime import datetime, timezone
@@ -998,6 +1055,7 @@ ROLLOUT = {
     "rules": _rules,
     "recognitions": _recognitions,
     "plays": _plays,
+    "versions": _versions,
 }
 
 

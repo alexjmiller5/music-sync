@@ -398,6 +398,9 @@ def plan(
         )
         if source and available.get(isrc, {}).get(source.track_id) is True:
             return f"spotify:track:{source.track_id}"
+        saved = live.liked.get(isrc)
+        if saved and available.get(isrc, {}).get(saved.track_id) is True:
+            return saved.uri  # the copy core/versions.py settled on
         ids = verified or live_ids or ([fallback] if fallback else [])
         if ids:
             return f"spotify:track:{ids[0]}"

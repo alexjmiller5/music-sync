@@ -266,10 +266,12 @@ def deliver_reviews(settings, http, items, today):
         row_id = uuid5(NAMESPACE_URL, "music-sync-review-v1:" + identity).hex
         values = {
             **binding["defaults"],
-            "title": f"Music Sync review: {item.get('title') or item['isrc']} was unliked "
+            "title": item.get("task_title")
+            or f"Music Sync review: {item.get('title') or item['isrc']} was unliked "
             "while still curated",
             "due": today,
-            "notes": "\n".join(
+            "notes": item.get("notes")
+            or "\n".join(
                 [
                     f"Recording {item['isrc']} was liked and curated, then unliked while it "
                     "stayed curated. Curated membership is kept and it is not re-liked.",

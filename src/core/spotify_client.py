@@ -230,6 +230,10 @@ class SpotifyClient:
         )
         return ((body.get("tracks") or {}).get("items")) or []
 
+    def find_tracks(self, q: str, market: str) -> list[dict]:
+        """A search whose hits may lack `is_playable`: check the one you use."""
+        return self._search(q, market)
+
     def search_isrc(self, isrc: str, market: str) -> list[dict]:
         return self._search(f"isrc:{isrc}", market)
 

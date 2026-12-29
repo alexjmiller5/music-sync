@@ -10,7 +10,7 @@ import httpx
 import structlog
 
 from core import actions, archive, capture_clients, curation, flags, history, lane, mirror
-from core import metadata, outbox, playback, quota, shown, spotify_cache
+from core import metadata, outbox, playback, quota, shown, spotify_cache, versions
 from core import reconcile as reconcile_mod
 from core.config import PlaybackPreference, Settings
 from core.hub import Hub, _stamp, with_read_retries
@@ -150,6 +150,7 @@ def reconcile_run(
         playback_baselines = pending.get("playback_baselines", {})
         next_curation = pending.get("curation_state")
         edits = pending.get("live_edits", [])
+        arrived = pending.get("arrived", [])
     else:
         edits = lane.keys(settings) if not dry_run and writes else []
         cache = mirror.load_cache(settings)
@@ -208,6 +209,7 @@ def reconcile_run(
             finally:
                 if observed is not None:  # also what a run stopped by a limit has read
                     spotify_cache.save(settings, observed)
+        versions.carry(live, versions.load(settings)["kept"])
         source_ref = observation_key or archive.key_for(now)
         if not dry_run:
             body = json.dumps(live.raw)
@@ -241,6 +243,11 @@ def reconcile_run(
         ):
             return actions.RunLog(dry_run=dry_run, errors=["Incomplete curation observation"])
         to_like, next_curation = curation.advance(previous, set(live.liked), members, source_ref)
+        arrived = (
+            []
+            if dry_run or not writes
+            else versions.arrivals(settings, previous, live, m, members, now, audit)
+        )
         plan = reconcile_mod.plan(
             m,
             live,
@@ -328,6 +335,7 @@ def reconcile_run(
                 "planned": [asdict(a) for a in plan],
                 "operations": remaining,
                 "live_edits": edits,
+                "arrived": arrived,
                 "writes": pending["writes"] if pending else writes,
                 **({"playback_baselines": playback_baselines} if playback_baselines else {}),
             }
@@ -339,6 +347,8 @@ def reconcile_run(
         )
         if not remaining:
             lane.clear(settings, edits)
+            for isrc, track_id in arrived:
+                versions.enqueue(settings, isrc, track_id)
         if pending or started or not writes:
             return
         started = True

@@ -55,6 +55,7 @@ def _track(track_id: str, raw: dict) -> dict:
             "album_type": ALBUM_TYPES.get(kind, kind.lower()) if kind else None,
             "release_date": "-".join(f"{p:02d}" for p in parts) or None,
             "release_date_precision": (None, "year", "month", "day")[len(parts)],
+            **({"ep": kind == "EP"} if kind in ("EP", "SINGLE") else {}),
         },
     }
 
@@ -157,13 +158,21 @@ class WebClient(SpotifyClient):
         )
 
     # reads
-    def _bodies(self, ids: list[str]) -> dict[str, dict]:
+    def _bodies(self, ids: list[str], typed: bool = False) -> dict[str, dict]:
         """Track objects by ID. What a recording is does not change, so each is read once.
+        `typed` re-reads a single cached before EPs were told apart.
         shortcut: a corrected ISRC or album is never seen again, delete TRACKS_KEY to re-read."""
         if self._tracks is None:
             raw = archive.get(self._s, TRACKS_KEY)
             self._tracks = json.loads(gzip.decompress(raw)) if raw else {}
-        missing = [i for i in dict.fromkeys(ids) if i not in self._tracks]
+
+        def lacks(track_id):
+            album = (self._tracks.get(track_id) or {}).get("album")
+            return album is None or (
+                typed and album["album_type"] == "single" and "ep" not in album
+            )
+
+        missing = [i for i in dict.fromkeys(ids) if lacks(i)]
         if missing:
             self.web.ready()
 
@@ -330,20 +339,34 @@ class WebClient(SpotifyClient):
     def _one(self, track_id: str) -> dict:
         uri = f"spotify:track:{track_id}"
         playable = self.web.query("getTrack", {"uri": uri})["trackUnion"]["playability"]
-        return {**self._bodies([track_id])[track_id], "is_playable": playable["playable"]}
+        return {
+            **self._bodies([track_id], typed=True)[track_id],
+            "is_playable": playable["playable"],
+        }
 
     def get_track(self, track_id: str, market: str) -> dict:
         return self._route(
             lambda: self._one(track_id), lambda: super(WebClient, self).get_track(track_id, market)
         )
 
+    def _hits(self, q: str) -> list[str]:
+        found = self.web.query(
+            "assistedCurationSearch", {"term": q, "limit": 10, "numberOfTopResults": 10}
+        )["searchV2"]["tracksV2"]["items"]
+        return [row["item"]["data"]["uri"].removeprefix("spotify:track:") for row in found]
+
+    def find_tracks(self, q: str, market: str) -> list[dict]:
+        def web():
+            ids = self._hits(q)
+            bodies = self._bodies(ids, typed=True)
+            return [bodies[i] for i in ids]
+
+        return self._route(web, lambda: super(WebClient, self).find_tracks(q, market))
+
     def _search(self, q: str, market: str) -> list[dict]:
         def web():
-            found = self.web.query(
-                "assistedCurationSearch", {"term": q, "limit": 10, "numberOfTopResults": 10}
-            )["searchV2"]["tracksV2"]["items"]
-            ids = [row["item"]["data"]["uri"].removeprefix("spotify:track:") for row in found]
-            self._bodies(ids)
+            ids = self._hits(q)
+            self._bodies(ids, typed=True)
             with ThreadPoolExecutor(8) as pool:
                 return list(pool.map(self._one, ids))
 

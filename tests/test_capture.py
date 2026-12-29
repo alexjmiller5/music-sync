@@ -89,6 +89,9 @@ class FakeSpotify:
         self.searches.append(("isrc", isrc, market))
         return self.tracks
 
+    def find_tracks(self, q, market):
+        return []  # no other version (tests/test_versions.py has those)
+
     def add_items(self, pid, uris, position=None):
         self.calls.append(("add", pid, uris))
         self.positions = [*getattr(self, "positions", []), position]
@@ -383,7 +386,12 @@ def test_capture_first_write_keeps_resolved_and_expiring_metadata(
 
     def archive(settings, key, data):
         if key.startswith(
-            ("music-sync/mirror-cache/", "music-sync/live-edits/", "music-sync/sort-queue/")
+            (
+                "music-sync/mirror-cache/",
+                "music-sync/live-edits/",
+                "music-sync/sort-queue/",
+                "music-sync/version-queue/",
+            )
         ):
             return  # not capture evidence
         assert sp.calls == [] and hub.pushed == []

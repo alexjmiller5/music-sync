@@ -224,6 +224,7 @@ def test_reads_have_the_official_shapes(configured, web):
             "album_type": "single",
             "release_date": "1983-01",
             "release_date_precision": "month",
+            "ep": True,
         },
     }
     page = spotify.get_recent_likes("US")
@@ -247,6 +248,20 @@ def test_reads_have_the_official_shapes(configured, web):
     assert spotify.get_track(A, "US") == {**track, "is_playable": False}
     assert web.official == []
     assert web.calls.count(f"GET /metadata/4/track/{GID}") == 1
+
+
+def test_a_single_cached_before_eps_were_told_apart_is_read_again_only_when_asked(
+    configured, web, store
+):
+    spotify = client(configured, web)
+    spotify.get_recent_likes("US")
+    del spotify._tracks[A]["album"]["ep"]
+    web.calls.clear()
+    spotify.get_recent_likes("US")
+    assert not [c for c in web.calls if "/metadata/" in c]
+    assert [t["album"]["ep"] for t in spotify.find_tracks("isrc:USSM18300548", "US")] == [True] * 2
+    assert web.calls.count(f"GET /metadata/4/track/{GID}") == 1
+    assert "is_playable" not in spotify.find_tracks("x", "US")[0]  # no lookup per hit
 
 
 def test_search_returns_complete_tracks_in_rank_order(configured, web):

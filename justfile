@@ -37,6 +37,12 @@ deploy: test sync-secrets
 clients action arg="" ws="":
     uv run scripts/capture_clients.py {{action}} {{quote(arg)}} {{ws}}
 
+# Album versions: `scan` looks up the liked songs that are not on an album, `report` prints
+# what it proposes, `pick <isrc> <track id|keep>` answers one, `picks <file.json>` many
+[positional-arguments]
+versions action *args:
+    uv run scripts/versions.py "$@"
+
 # Workspaces (another person's Spotify and Soma): `list`, `show <id>`,
 # `set <id>` (KEY=VALUE on stdin), `connect-link <id>` (Connect Spotify invite)
 [positional-arguments]

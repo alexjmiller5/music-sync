@@ -32,6 +32,8 @@ class Song:
     # Plays of every version of the song, on one version's row (core/plays.py).
     play_count: int | None = None
     last_played_at: str | None = None
+    # Why this copy is the one used; None = not checked for an album version (core/versions.py).
+    release_reason: str | None = None
 
 
 @dataclass

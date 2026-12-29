@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 import httpx
 
 from core import archive, curation, lane, metadata, new_songs, recognition, shown, sorting
+from core import versions
 from core import mirror as mirror_mod
 from core.config import Settings
 from core.model import Live, LiveItem
@@ -93,7 +94,9 @@ def resolve_track(payload: dict, spotify, settings: Settings, hub=None) -> dict 
     if track is None:
         return None
     resolved = mirror_mod.item_from_raw({"track": track})
-    return track if resolved.isrc and resolved.track_id and resolved.uri else None
+    if not (resolved.isrc and resolved.track_id and resolved.uri):
+        return None
+    return versions.prefer(settings, spotify, track)
 
 
 def capture(
@@ -304,6 +307,7 @@ def capture(
         if curated_at.get(isrc) and new_songs.at(curated_at[isrc]) <= new_songs.at(liked_at):
             hub.push("songs", [{"id": isrc, "liked": 1, "liked_at": liked_at}])
             sorting.enqueue(settings, isrc, tr)
+            versions.enqueue(settings, isrc, tr["id"])
             return {"ok": True, "isrc": isrc, "skipped": "curated_like"}
     if liked_at:
         # A like moves only a song with no Shazam or find of its own (core/new_songs.py).
@@ -416,6 +420,7 @@ def capture(
             ],
         )
     sorting.enqueue(settings, isrc, tr)
+    versions.enqueue(settings, isrc, tr["id"])
     if use_cache:
         mirror_mod.save_cache(settings, cache)
     message = "is already in" if existing else "added to"

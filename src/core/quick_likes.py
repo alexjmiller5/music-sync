@@ -6,7 +6,7 @@ import re
 import json
 from datetime import datetime, timezone
 
-from core import archive, capture_clients, lane
+from core import archive, capture_clients, lane, versions
 from core.model import ISRC_RE
 import httpx
 from uuid import uuid4
@@ -189,6 +189,12 @@ def run(
         baseline = _load(settings, key(settings))
         page = spotify.get_recent_likes(settings.spotify_market)
         head, changes = diff(baseline, page)
+        kept = versions.load(settings)["kept"] if changes else {}
+        changes = [
+            row
+            for row in changes
+            if not versions.own_like(kept, row["track"]["id"], row["added_at"])
+        ]
         if dry_run:
             return {
                 "valid": True,

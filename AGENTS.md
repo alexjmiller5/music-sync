@@ -26,6 +26,19 @@ runs in tests, locally, or on any future platform.
   same rules and adds it on top of every match. A rule that needs a genre or year waits
   for the lookup, with backoff. An add with an unknown outcome is never repeated. Exact
   positions, removals and anything left over belong to the sync.
+- **Album versions** (`core/versions.py`): the owner wants the original album's copy of
+  every song: album, special edition, EP, single, compilation, in that order. Every way in
+  leaves a marker under `music-sync/version-queue/`: Shazams and likes from capture; from
+  the sync, new likes and curated songs, songs agents added, and once a month recent
+  releases that had no album yet. The live lane looks each up. The same ISRC, or the same
+  song on a regular album within two seconds, is swapped without asking: archive the state,
+  like the new copy, replace it in place in playlists, then unlike the old copy. A longer
+  or shorter album version becomes one Soma review task. Remixes, live and acoustic takes
+  never match. The original like date is kept (`versions.carry`), and a like whose outcome
+  is unknown is never sent again. Shazam history stays on the recording that was heard.
+  `songs.release_type` / `release_reason` record the result. Owner answers and
+  `playback_preferences` pairs always win. The existing library changes only through
+  `just versions scan`, `report`, then `picks` with what the owner approved.
 - **Soma first** (`core/capture.py`): a delivery saves the song, its Shazam or like and
   their provenance before it asks Spotify for anything, so a Spotify failure loses no
   fact and the next sync can place the song. The membership row follows the confirmed
@@ -590,6 +603,7 @@ src/core/
   capture.py                  /capture: resolve a Shazam result, add to inbox, record the edge
   lane.py                     how the live lane and the sync step back for each other
   sorting.py                  one new song into every smart playlist it matches
+  versions.py                 the album version of every song that comes in
   plays.py                    listening history: collect, count, load exports
   folders.py                  playlist folders, kept the same in Soma and Spotify
   quota.py                    Spotify limits per endpoint group, daily request counts
@@ -621,6 +635,7 @@ scripts/
   healthchecks.py             create or update the Healthchecks.io checks from core/alerts.py
   backfill_derive.py          enrichment backfill through the hub derivation API
   plays.py                    load a Spotify listening-history export
+  versions.py                 library lookup and owner answers (`just versions ...`)
   followed_artists.py         read-only followed-artist receipt
 tests/                        pytest
 ```
@@ -645,6 +660,7 @@ not a script catalog; one-offs go in `scripts/` and run directly.
 | `just sync-secrets` | Push `.env.tpl` → Modal secret store |
 | `just deploy` | test + sync-secrets + `modal deploy` (CI deploys on push to main) |
 | `just rules <action>` | Playlist kinds, smart rules and covers through the worker |
+| `just versions <action>` | Album versions: scan, report, pick, picks |
 | `just clients` / `just workspace` | Capture clients / workspace records |
 
 ## TDD
