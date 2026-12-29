@@ -104,7 +104,12 @@ class Web:
             "duration": 1000,
             "artist": [{"name": "Artist"}],
             "external_id": [{"type": "upc", "id": "1"}, {"type": "isrc", "id": "ussm18300548"}],
-            "album": {"name": "Album", "type": "EP", "date": {"year": 1983, "month": 1}},
+            "album": {
+                "name": "Album",
+                "type": "EP",
+                "artist": [{"name": "Artist"}],
+                "date": {"year": 1983, "month": 1},
+            },
         }
 
     def query(self, params):
@@ -224,6 +229,7 @@ def test_reads_have_the_official_shapes(configured, web):
             "album_type": "single",
             "release_date": "1983-01",
             "release_date_precision": "month",
+            "artists": [{"name": "Artist"}],
             "ep": True,
         },
     }
@@ -250,12 +256,12 @@ def test_reads_have_the_official_shapes(configured, web):
     assert web.calls.count(f"GET /metadata/4/track/{GID}") == 1
 
 
-def test_a_single_cached_before_eps_were_told_apart_is_read_again_only_when_asked(
+def test_a_track_cached_before_eps_and_album_artists_were_kept_is_read_again_only_when_asked(
     configured, web, store
 ):
     spotify = client(configured, web)
     spotify.get_recent_likes("US")
-    del spotify._tracks[A]["album"]["ep"]
+    del spotify._tracks[A]["album"]["artists"]
     web.calls.clear()
     spotify.get_recent_likes("US")
     assert not [c for c in web.calls if "/metadata/" in c]

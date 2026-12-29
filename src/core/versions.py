@@ -40,7 +40,9 @@ ALBUM, NONE, ASK, PICK = (
     "your pick",
 )
 _COLLECTION = re.compile(
-    r"\b(greatest hits|(?:very )?best of|anthology|essentials?|collection|now that'?s what)\b", re.I
+    r"\b(hits|(?:very )?best of|anthology|essentials?|collection|rarities|b-sides|singles"
+    r"|now that'?s what)\b",
+    re.I,
 )
 _OTHER = re.compile(r"\b(remix(?:es|ed)?|live|karaoke|tribute|instrumentals?|acoustic)\b", re.I)
 _CUT = re.compile(
@@ -54,7 +56,12 @@ _CUT = re.compile(
 def release_type(track: dict) -> str:
     album = track.get("album") or {}
     kind, name = album.get("album_type"), album.get("name") or ""
-    if kind == "compilation" or (kind == "album" and _COLLECTION.search(name)):
+    by = {a["name"].casefold() for a in album.get("artists") or [] if a.get("name")}
+    # An album by none of the song's artists is a sampler, whatever Spotify calls it.
+    others = by and not by & {
+        a["name"].casefold() for a in track.get("artists") or [] if a.get("name")
+    }
+    if kind == "compilation" or (kind == "album" and (others or _COLLECTION.search(name))):
         return "compilation"
     if kind == "album":
         return "special edition" if EDITION.search(name) else "album"
@@ -107,6 +114,7 @@ def choose(track: dict, candidates: list[dict]) -> tuple[str, dict | None]:
             and own > 1
             and _song(other) == _song(track)
             and not _OTHER.search(other["album"]["name"])
+            and (_title(other) == other["name"] or _title(track) != track["name"])
         ):
             if gap is not None and gap <= CLOSE_MS:
                 swaps.append((key, other))

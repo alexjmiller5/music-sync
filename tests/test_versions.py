@@ -50,6 +50,7 @@ ALBUM = tr("album", kind="album", album="Record")
         ("album", "Record (Deluxe)", "special edition"),
         ("album", "Record (2011 Remaster)", "special edition"),
         ("album", "Greatest Hits", "compilation"),
+        ("album", "Super Hits", "compilation"),
         ("compilation", "Summer", "compilation"),
         ("ep", "Four Songs", "ep"),
         ("single", "Song", "single"),
@@ -106,6 +107,19 @@ def test_choose(others, verdict, chosen):
 def test_a_radio_cut_is_the_same_song(cut):
     other = tr("album", B, "album", "Record", ms=390_000)
     assert versions.choose(tr("radio", name=cut), [other])[0] == "ask"
+
+
+def test_an_album_by_other_artists_is_a_compilation():
+    sampler = tr("x", kind="album", album="Beach Bar")
+    for artists, kind in (("Various Artists", "compilation"), ("ARTIST", "album"), (None, "album")):
+        sampler["album"]["artists"] = [{"name": artists}] if artists else []
+        assert versions.release_type(sampler) == kind
+
+
+def test_a_radio_cut_on_an_album_does_not_replace_the_full_song():
+    cut = tr("cut", B, "album", "Record", name="Song (Single Edit)")
+    assert versions.choose(SINGLE, [cut]) == ("keep", None)
+    assert versions.choose(tr("r", name="Song - Radio Edit"), [cut])[0] == "swap"
 
 
 def test_a_named_mix_stays_apart():

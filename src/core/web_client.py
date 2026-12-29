@@ -55,7 +55,8 @@ def _track(track_id: str, raw: dict) -> dict:
             "album_type": ALBUM_TYPES.get(kind, kind.lower()) if kind else None,
             "release_date": "-".join(f"{p:02d}" for p in parts) or None,
             "release_date_precision": (None, "year", "month", "day")[len(parts)],
-            **({"ep": kind == "EP"} if kind in ("EP", "SINGLE") else {}),
+            "artists": [{"name": a.get("name")} for a in album.get("artist") or []],
+            **({"ep": True} if kind == "EP" else {}),
         },
     }
 
@@ -160,7 +161,7 @@ class WebClient(SpotifyClient):
     # reads
     def _bodies(self, ids: list[str], typed: bool = False) -> dict[str, dict]:
         """Track objects by ID. What a recording is does not change, so each is read once.
-        `typed` re-reads a single cached before EPs were told apart.
+        `typed` re-reads one cached before EPs and album artists were kept.
         shortcut: a corrected ISRC or album is never seen again, delete TRACKS_KEY to re-read."""
         if self._tracks is None:
             raw = archive.get(self._s, TRACKS_KEY)
@@ -168,9 +169,7 @@ class WebClient(SpotifyClient):
 
         def lacks(track_id):
             album = (self._tracks.get(track_id) or {}).get("album")
-            return album is None or (
-                typed and album["album_type"] == "single" and "ep" not in album
-            )
+            return album is None or (typed and "artists" not in album)
 
         missing = [i for i in dict.fromkeys(ids) if lacks(i)]
         if missing:
