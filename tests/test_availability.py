@@ -158,7 +158,7 @@ def test_only_fresh_consistent_same_recording_alias_can_replace_unavailable_item
     actions = reconcile.plan(m, live, datetime.now(timezone.utc), market="US")
     adds = [a for a in actions if a.kind == "add_item"]
     if bad_identity:
-        assert adds == [] and any(a.kind == "flag" for a in actions)
+        assert adds == [] and not any(a.kind == "flag" for a in actions)
     else:
         assert len(adds) == 1 and adds[0].uri == "spotify:track:new"
         members = [a for a in actions if a.kind == "upsert_membership"]

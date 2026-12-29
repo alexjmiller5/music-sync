@@ -1134,6 +1134,50 @@ def test_preferred_playback_collapses_only_the_opted_in_smart_playlist(year, rul
     assert not kinds(plan(live), "remove_item")
 
 
+def _preference(first, second, extra=(), wanted=()):
+    """TARGET holds a recognized and a preferred recording, plus whatever else is given."""
+    from core.config import PlaybackPreference
+
+    rule = {"v": 1, "first_year": {"lt": 2000}}
+    items = [first, second, *extra]
+    m = Mirror(
+        {x.isrc: song(x.isrc, year=1971) for x in [*items, *wanted]},
+        {"TARGET": pl("TARGET", "Target", "smart", rule)},
+        {},
+        [],
+        set(),
+    )
+    live = Live(
+        {"TARGET": live_pl("TARGET", "Target", items)}, {x.isrc: x for x in [*items, *wanted]}, {}
+    )
+    pair = PlaybackPreference(
+        playlist_id="TARGET",
+        recognized_isrc=first.isrc,
+        preferred_isrc=second.isrc,
+        preferred_track_id=second.track_id,
+    )
+    acts = reconcile.plan(m, live, NOW, market="US", playback_preferences=(pair,))
+    return {k: [a.isrc for a in kinds(acts, k)] for k in ("add_item", "remove_item", "flag")}
+
+
+SOURCE, PREFERRED, OTHER, NEW = (f"USZZZ101234{n}" for n in range(5, 9))
+
+
+def test_an_unplayable_song_elsewhere_does_not_pause_a_playback_preference():
+    out = _preference(item(SOURCE), item(PREFERRED), [item(OTHER, playable=False)], [item(NEW)])
+    assert out == {"add_item": [NEW], "remove_item": [SOURCE], "flag": []}
+
+
+def test_the_preferred_recording_replaces_one_spotify_can_no_longer_play():
+    out = _preference(item(SOURCE, playable=False), item(PREFERRED), wanted=[item(NEW)])
+    assert out == {"add_item": [NEW], "remove_item": [SOURCE], "flag": []}
+
+
+def test_an_unplayable_preferred_recording_waits_while_the_playlist_keeps_moving():
+    out = _preference(item(SOURCE), item(PREFERRED, playable=False), wanted=[item(NEW)])
+    assert out == {"add_item": [NEW], "remove_item": [], "flag": []}
+
+
 def test_a_song_leaving_new_songs_records_when_it_left():
     m = base()
     m.memberships[("IN", "C")] = Membership("IN", "C", "tC", "2026-08-01T00:00:00.000Z", None)

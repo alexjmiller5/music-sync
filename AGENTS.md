@@ -289,8 +289,12 @@ runs in tests, locally, or on any future platform.
   from active reviews. Configure the role through `just rules archive <id>`.
 - Observed metadata chooses an unambiguous original album profile when recording
   title/artist identity agrees; marked remasters, deluxe/expanded editions,
-  compilations and singles do not override it. Tied album profiles and identity
-  conflicts remain reviewable. Duration variations up to two seconds are tolerated.
+  compilations and singles do not override it. When the listings of one recording
+  disagree, the saved title, artists, length and album stay and nothing is flagged; an
+  empty field takes the chosen listing's value. One exception: a regular album replaces
+  a saved single, compilation or special edition, and a special edition replaces a
+  single or compilation when it is the only album (`metadata.better_release`). This
+  changes the label only, never which listing plays.
   Spotify album release dates and their precision are retained in album evidence,
   separately from `first_year`. Playlist pulls request album type and date precision.
 - Smart rules reference playlists by stable ID and are validated against the
@@ -356,8 +360,10 @@ runs in tests, locally, or on any future platform.
 - Opt-in workspace `playback_preferences` project two independently matching
   recordings to the preferred album in a specified regular smart playlist.
   Saved-track and Shazam identities stay attached to their own ISRCs. Require
-  a configured Spotify alias, fresh positive market evidence for both
-  recordings, current playlist items and a matching pre-write snapshot.
+  a configured Spotify alias, fresh positive market evidence for the preferred
+  recording, current playlist items and a matching pre-write snapshot. Unplayable
+  songs elsewhere in the playlist, or an unplayable recognized recording, change
+  nothing; while the preferred one is unplayable both stay and the playlist keeps moving.
   Hold if another smart rule reads the target list's physical membership.
   Recovery freezes the intended pair and original membership and rechecks
   live evidence before continuing. The operator cannot edit preferences

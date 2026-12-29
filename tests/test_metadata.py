@@ -38,6 +38,10 @@ def live(*rows):
     )
 
 
+def catalog(**saved):
+    return Mirror({ISRC: Song(ISRC, 0, None, "2020-01-01", **saved)}, {}, {}, [], set())
+
+
 def observe(m=None, state=None, **kwargs):
     from core.metadata import observation_actions
 
@@ -133,7 +137,7 @@ def test_conflicting_profiles_are_held_and_album_pair_does_not_mix_responses():
     acts = observe(m, state)
     assert "title" not in rows(acts)[0]
     assert not evidence(acts, "title")
-    assert any(a.kind == "flag" and a.reason == "metadata" for a in acts)
+    assert not any(a.kind == "flag" for a in acts)
     assert "spotify_playable" not in rows(acts)[0]  # a is still positively playable
     assert observe(m, live(*reversed(state.raw["items"]["P"]))) == acts
     partial = observe(m, live(raw("b", album={"name": "Incomplete release"})))
@@ -144,14 +148,15 @@ def test_conflicting_profiles_are_held_and_album_pair_does_not_mix_responses():
     assert rows(complete)[0]["album_year"] == 2022
 
 
-def test_new_conflicting_profiles_do_not_choose_a_title():
+def test_a_new_song_with_conflicting_profiles_takes_one_whole_profile():
     acts = observe(
         state=live(
             raw("a", name="Unavailable", is_playable=False), raw("z"), raw("b", name="Winner")
         )
     )
-    assert "title" not in rows(acts)[0]
-    assert not evidence(acts, "title")
+    assert rows(acts)[0]["title"] == "Winner"
+    assert evidence(acts, "title")[0]["detail"]["track_id"] == "b"
+    assert not any(a.kind == "flag" for a in acts)
 
 
 @pytest.mark.parametrize("playable, expected", [(None, None), (False, 0), (True, 1)])
@@ -196,7 +201,7 @@ def test_fill_only_unions_aliases_without_relabeling_existing_facts_or_evidence(
 
 
 def test_fill_only_album_pair_does_not_overwrite_half_existing_pair():
-    m = Mirror({ISRC: Song(ISRC, 0, None, STAMP, album="Existing")}, {}, {}, [], set())
+    m = catalog(album="Existing")
     acts = observe(m, fill_only=True)
     assert not {"album", "album_year"} & rows(acts)[0].keys()
 
@@ -393,24 +398,88 @@ def test_original_album_profile_wins_and_retains_exact_release_evidence():
     assert observe(state=live(original, remaster, compilation, single)) == acts
 
 
-@pytest.mark.parametrize("delta, flagged", [(2000, False), (2001, True)])
-def test_duration_rounding_is_not_a_metadata_conflict(delta, flagged):
-    acts = observe(state=live(raw("a"), raw("b", duration_ms=123456 + delta)))
-    assert any(a.kind == "flag" for a in acts) is flagged
+def release(tid, name, kind="album", year="2016", **changes):
+    return raw(tid, album={"name": name, "album_type": kind, "release_date": year}, **changes)
 
 
-def test_original_album_preference_never_resolves_conflicting_artists_or_tied_albums():
+@pytest.mark.parametrize(
+    "saved, listings, expected",
+    [
+        # A regular album beats the single, compilation or special edition saved now.
+        ("Single", [("Single", "single", "2015"), ("Album", "album", "2016")], "Album"),
+        ("Hits", [("Hits", "compilation", "2000"), ("Album", "album", "1989")], "Album"),
+        (
+            "Album (Special Edition)",
+            [("Album (Special Edition)", "album", "2014"), ("Album", "album", "2014")],
+            "Album",
+        ),
+        ("Unlisted", [("Album", "album", "1980"), ("Hits", "compilation", "1981")], "Album"),
+        ("Album 2.0", [("Album Ultimate", "album", "2011"), ("Album", "album", "2011")], "Album"),
+        # A special edition is still the album when it is the only one.
+        (
+            "Single",
+            [("Single", "single", "2017"), ("Album (Deluxe)", "album", "2017")],
+            "Album (Deluxe)",
+        ),
+        # Otherwise the saved name stays.
+        ("Second", [("First", "album", "2012"), ("Second", "album", "2018")], "Second"),
+        (
+            "Album & Co",
+            [("Album And Co", "album", "1976"), ("Other", "album", "1970")],
+            "Album & Co",
+        ),
+        ("Album", [("Album (Deluxe)", "album", "2020"), ("Single", "single", "2018")], "Album"),
+        ("Hits", [("Hits", "compilation", "2015"), ("More Hits", "compilation", "2015")], "Hits"),
+        ("Single", [("Single", "single", "2015"), ("The Remixes", "album", "2016")], "Single"),
+    ],
+)
+def test_the_regular_album_replaces_only_a_lesser_saved_release(saved, listings, expected):
+    m = catalog(title="Observed title", album=saved, album_year=1999)
+    # Different credits keep original_album out of it: Spotify's listings disagree.
+    state = live(
+        *(
+            release(f"t{i}", *listing, artists=[{"name": f"Artist {i}"}])
+            for i, listing in enumerate(listings)
+        )
+    )
+    acts = observe(m, state)
+    after = {**{"album": saved}, **rows(acts)[0]}
+    assert after["album"] == expected
+    assert not any(a.kind == "flag" for a in acts)
+    if expected == saved:
+        assert "album_year" not in rows(acts)[0] and not evidence(acts, "album")
+    else:
+        picked = next(i for i, x in enumerate(listings) if x[0] == expected)
+        assert after["album_year"] == int(listings[picked][2])
+        assert evidence(acts, "album")[0]["detail"]["track_id"] == f"t{picked}"
+        assert "title" not in rows(acts)[0]
+        # The next sync sees the same listings and leaves the new name alone.
+        m.songs[ISRC].album, m.songs[ISRC].album_year = after["album"], after["album_year"]
+        assert not {"album", "album_year"} & (rows(observe(m, state)) or [{}])[0].keys()
+
+
+@pytest.mark.parametrize("delta, updated", [(2000, True), (2001, False)])
+def test_only_duration_rounding_refreshes_a_saved_length(delta, updated):
+    m = catalog(title="Observed title", duration_ms=1)
+    acts = observe(m, live(raw("a"), raw("b", duration_ms=123456 + delta)))
+    assert ("duration_ms" in rows(acts)[0]) is updated
+    assert not any(a.kind == "flag" for a in acts)
+
+
+def test_conflicting_artists_and_tied_albums_keep_the_saved_name_without_a_flag():
     a = raw("a", album={"name": "Album one", "album_type": "album", "release_date": "1986"})
     b = raw("b", album={"name": "Album two", "album_type": "album", "release_date": "1986"})
-    assert any(x.kind == "flag" for x in observe(state=live(a, b)))
-    b["track"]["album"]["release_date"] = "2020"
-    b["track"]["artists"] = [{"name": "Other artist"}]
-    assert any(x.kind == "flag" for x in observe(state=live(a, b)))
+    m = catalog(title="T", artists=["A"], album="Album two")
+    for _ in range(2):
+        acts = observe(m, live(a, b))
+        assert "album" not in rows(acts)[0]
+        assert not any(x.kind == "flag" for x in acts)
+        b["track"]["album"]["release_date"] = "2020"
+        b["track"]["artists"] = [{"name": "Other artist"}]
+    assert "artists" not in rows(acts)[0]
 
 
-def test_small_duration_difference_is_not_suppressed_for_conflicting_recording_identity():
-    acts = observe(
-        state=live(raw(), raw(tid="other", name="Different recording", duration_ms=124000))
-    )
-    flags = [a.text for a in acts if a.kind == "flag"]
-    assert any("duration_ms" in flag for flag in flags)
+def test_small_duration_difference_keeps_the_saved_length_when_the_titles_differ():
+    m = catalog(title="Observed title", duration_ms=1)
+    acts = observe(m, live(raw(), raw(tid="other", name="Different recording", duration_ms=124000)))
+    assert "duration_ms" not in rows(acts)[0]

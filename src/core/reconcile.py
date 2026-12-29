@@ -537,7 +537,9 @@ def plan(
             flags.append(f"{pid}: playback preference paused because a rule reads its membership")
             paused.add(pid)
             continue
-        if issue := playback.problem(pair, lp, observed, holds):
+        if playback.unplayable(pair, observed):
+            continue  # Both recordings stay until Spotify plays the preferred one again.
+        if issue := playback.problem(pair, lp, observed):
             flags.append(f"{pid}: playback preference paused: {issue}")
             paused.add(pid)
             continue

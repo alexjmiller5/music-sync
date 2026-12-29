@@ -102,6 +102,44 @@ def original_album(items, first_year=None):
     return min(earliest, key=lambda it: (it.playable is not True, it.track_id or ""))
 
 
+EDITION = re.compile(
+    r"\b(remaster(?:ed)?|deluxe|expanded|anniversary|reissue|rerelease|edition|ultimate"
+    r"|complete recordings)\b",
+    re.I,
+)
+
+
+def _release_rank(item):
+    """0: a regular album, 1: a special edition of one, 2: anything else."""
+    if item.album_type != "album" or re.search(r"\bremixes\b", item.album, re.I):
+        return 2
+    return 1 if EDITION.search(item.album) else 0
+
+
+def better_release(items, saved):
+    """The regular album when Spotify's listings disagree, or None to keep the saved name."""
+
+    def norm(name):
+        return re.sub(r"\W", "", name.replace("&", "and")).casefold()
+
+    def base(name):
+        return norm(re.sub(r"\s*[(\[][^)\]]*[)\]]\s*$", "", name))
+
+    listed = [it for it in items if it.album and it.album_year]
+    if not listed:
+        return None
+    best = min(listed, key=lambda it: (_release_rank(it), it.album_year, it.track_id or ""))
+    if not saved:
+        return best
+    held = [_release_rank(it) for it in listed if norm(it.album) == norm(saved)]
+    if not held and any(
+        it.album_type == "album" and base(it.album) == base(saved) for it in listed
+    ):
+        held = [1 if EDITION.search(saved) else 0]  # an edition of an album listed here
+    # Nothing but a real album replaces a name, not even one no listing carries any more.
+    return best if _release_rank(best) < min(held, default=2) else None
+
+
 def replacement(song, items):
     """Only complete, fresh, consistent same-ISRC identities authorize replacement."""
 
@@ -184,8 +222,8 @@ def observation_actions(
             "album_year": chosen.album_year,
             "duration_ms": chosen.duration_ms,
         }
-        # Conflicting source profiles are evidence for review, not permission to
-        # choose a release by lexical alias order. Preserve the catalog values.
+        # One recording is listed on several releases. Where the listings disagree the
+        # saved value stays, except that a regular album replaces a lesser release.
         conflicts = set()
         attributes = {
             "title": "name",
@@ -216,20 +254,22 @@ def observation_actions(
                 conflicts.add(field)
         if conflicts & {"album", "album_year"}:
             conflicts.update({"album", "album_year"})
-        if conflicts:
-            acts.append(
-                Action(
-                    "flag",
-                    isrc=isrc,
-                    text=f"{isrc}: conflicting source metadata requires review ({', '.join(sorted(conflicts))})",
-                    reason="metadata",
-                )
-            )
-            for field in conflicts:
+        release = chosen
+        if "album" in conflicts:
+            release = better_release(items, existing.get("album"))
+            if release:
+                conflicts -= {"album", "album_year"}
+                observed.update(album=release.album, album_year=release.album_year)
+            else:
+                release = chosen
+        for field in conflicts:
+            if present(existing.get(field)):
                 observed.pop(field, None)
         # Keep an initial partial release, but never mix it with a later observation.
         has_album = present(existing.get("album")) or present(existing.get("album_year"))
-        if has_album and (fill_only or not (present(chosen.album) and present(chosen.album_year))):
+        if has_album and (
+            fill_only or not (present(release.album) and present(release.album_year))
+        ):
             observed.pop("album", None)
             observed.pop("album_year", None)
         patch = {
@@ -285,10 +325,10 @@ def observation_actions(
                     "market": market,
                 },
             }
-            if field in ("album", "album_year") and chosen.release_date_precision:
+            if field in ("album", "album_year") and release.release_date_precision:
                 row["detail"].update(
-                    release_date=chosen.release_date,
-                    release_date_precision=chosen.release_date_precision,
+                    release_date=release.release_date,
+                    release_date_precision=release.release_date_precision,
                 )
             old = prior.get(row["id"])
             # The archive that first observed the current value stays its evidence;
@@ -310,7 +350,8 @@ def observation_actions(
 
         for field, value in observed.items():
             if present(value) and (not fill_only or field in patch):
-                evidence(field, value, chosen.track_id)
+                source = release if field in ("album", "album_year") else chosen
+                evidence(field, value, source.track_id)
         for alias, track_id in sorted(alias_sources.items()):
             if not fill_only or alias not in old_ids:
                 evidence("spotify_ids", alias, track_id, f":{alias}")

@@ -462,7 +462,6 @@ def reconcile_run(
 
 def _check_playback(settings, spotify, live, plan, baselines, *, recovering):
     observed = metadata.observations(live)
-    holds = live.raw.get("availability_holds", [])
     checked = set()
     for action in plan:
         if action.reason != playback.REASON:
@@ -472,7 +471,7 @@ def _check_playback(settings, spotify, live, plan, baselines, *, recovering):
         if pair not in settings.playback_preferences:
             return f"{pid}: playback preference changed during recovery"
         playlist = live.playlists.get(pid)
-        if issue := playback.problem(pair, playlist, observed, holds):
+        if issue := playback.problem(pair, playlist, observed):
             return f"{pid}: playback preference paused: {issue}"
         if pid in checked:
             continue

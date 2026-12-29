@@ -231,7 +231,7 @@ def test_conflicting_observation_metadata_preserves_existing_release(settings, a
         "Reviewed release",
         2001,
     )
-    assert any("metadata" in flag for flag in out.flags)
+    assert not any("conflicting" in flag for flag in out.flags)
 
 
 def test_snapshot_history_keeps_each_original_occurrence(settings, archive_store):
