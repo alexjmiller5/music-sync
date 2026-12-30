@@ -22,7 +22,7 @@ provider backfills. Keep `RECONCILE_ENABLED=0` throughout.
 4. Use the installed Soma CLI's supported atomic SQL update:
 
    ```sh
-   soma sql "UPDATE catalog_properties SET derived_by=NULL, inputs=NULL WHERE tbl='songs' AND col IN ('title','artists','album','album_year','duration_ms','spotify_ids','spotify_playable') AND deleted_at IS NULL"
+   soma sql "UPDATE catalog_columns SET derived_by=NULL, inputs=NULL WHERE tbl='songs' AND col IN ('title','artists','album','album_year','duration_ms','spotify_ids','spotify_playable') AND deleted_at IS NULL"
    ```
 
    This command shape was verified by the controller in an isolated CLI fixture;
