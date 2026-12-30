@@ -84,8 +84,6 @@ def diff(previous, page):
         last, head[tid] = stamp, stamp
         if previous is not None and previous.get(tid) != stamp:
             changes.append(row)
-    if previous and head and not set(previous).intersection(head):
-        raise ValueError("recent-like window has no overlap; wait for full sync")
     return head, changes
 
 
@@ -190,11 +188,16 @@ def run(
         page = spotify.get_recent_likes(settings.spotify_market)
         head, changes = diff(baseline, page)
         kept = versions.load(settings)["kept"] if changes else {}
+        seen = len(changes)
         changes = [
             row
             for row in changes
             if not versions.own_like(kept, row["track"]["id"], row["added_at"])
         ]
+        # Album swaps like many songs at once and can fill the window by themselves; the
+        # hourly sync finds any other like they pushed out of it.
+        if baseline and head and not set(baseline) & set(head) and len(changes) == seen:
+            raise ValueError("recent-like window has no overlap; wait for full sync")
         if dry_run:
             return {
                 "valid": True,

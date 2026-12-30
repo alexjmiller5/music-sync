@@ -708,7 +708,8 @@ R2 provisioning retains its `--field` interface and manifest order.
 - `core/quick_likes.py` reads at most the first 50 saved tracks, validates complete
   page shape, unique recording identities and descending aware timestamps, and
   compares track ID plus saved time. First use creates a baseline without replay.
-  Non-overlap or malformed windows stop; a successful full observation reanchors
+  Malformed windows stop, and so does non-overlap unless the window holds Music Sync's
+  own album-swap likes, which can fill it alone; a successful full observation reanchors
   the window without extra Spotify reads. Absence is never an unlike or dismissal.
 - Only positive saves enter existing New songs ordering/cap behavior. Curated
   auto-like chronology and already observed saves do not reintroduce dismissed songs.

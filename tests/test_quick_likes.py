@@ -48,12 +48,6 @@ def test_bad_pages_fail_closed(body):
         quick_likes.diff(None, body)
 
 
-def test_no_overlap_waits_for_full_sync():
-    baseline, _ = quick_likes.diff(None, page(item("a")))
-    with pytest.raises(ValueError, match="overlap"):
-        quick_likes.diff(baseline, page(item("b")))
-
-
 @pytest.fixture
 def store(monkeypatch):
     from core import archive
@@ -73,6 +67,42 @@ class RecentSpotify(FakeSpotify):
     def get_recent_likes(self, market):
         self.reads += 1
         return deepcopy(self.body)
+
+
+def test_no_overlap_waits_for_full_sync(settings, store):
+    settings.quick_likes_enabled = True
+    quick_likes.run(settings, spotify=RecentSpotify(page(item("a"))), now=NOW)
+    before = dict(store)
+    with pytest.raises(ValueError, match="overlap"):
+        quick_likes.run(settings, spotify=RecentSpotify(page(item("b"))), now=NOW)
+    assert store == before
+
+
+def test_a_window_filled_by_album_swaps_is_not_a_failure(settings, store, monkeypatch):
+    from core import versions
+
+    settings.quick_likes_enabled = True
+    quick_likes.run(settings, spotify=RecentSpotify(page(item("a"))), now=NOW)
+    swapped = [item(t, "2030-01-01T12:00:00Z") for t in ("b", "c")]
+    at = {"at": "2030-01-01T12:00:00Z", "liked_at": "2020-01-01T00:00:00Z"}
+    quick_likes._save(settings, versions._state_key(settings), {"kept": {"b": at, "c": at}})
+    sp = RecentSpotify(page(*swapped))
+    assert quick_likes.run(settings, spotify=sp, now=NOW) == {"baseline": False, "changes": 0}
+    assert sp.calls == []
+
+    # The next real like is delivered, and only that one, even with the old window gone.
+    quick_likes._save(settings, quick_likes.key(settings), {"a": "2030-01-01T00:00:00.000+00:00"})
+    delivered = []
+    monkeypatch.setattr(
+        quick_likes,
+        "_deliver",
+        lambda s, sp, hub, pending, now: delivered.extend(
+            e["item"]["track"]["id"] for e in pending["events"]
+        ),
+    )
+    real = item("d", "2030-01-01T13:00:00Z")
+    quick_likes.run(settings, spotify=RecentSpotify(page(real, *swapped)), now=NOW)
+    assert delivered == ["d"]
 
 
 def test_disabled_cooldown_and_dry_run_do_not_write(settings, store):
