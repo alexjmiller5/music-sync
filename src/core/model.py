@@ -34,6 +34,8 @@ class Song:
     last_played_at: str | None = None
     # Why this copy is the one used; None = not checked for an album version (core/versions.py).
     release_reason: str | None = None
+    # Plays from an old iTunes library, imported once; they follow the song (core/versions.py).
+    itunes_play_count: int | None = None
 
 
 @dataclass

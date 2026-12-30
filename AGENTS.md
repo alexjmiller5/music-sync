@@ -514,6 +514,8 @@ runs in tests, locally, or on any future platform.
 - Append before checkpoint: a lost checkpoint repeats a stream record, never a count.
 - `plays.count` runs in the worker before a sync, once per UTC day and after each loaded
   export, and is the only writer of `songs.play_count` / `last_played_at`.
+  `songs.itunes_play_count` is a one-time import of old iTunes plays: only an album swap
+  writes it (it moves with the song), and the Soma view `song_plays` adds the two.
   `plays.same_song` decides which versions count together; the total sits on one row, so a
   song never appears twice in a `most_played` playlist.
 - `most_played: N` in a rule keeps the N liked matches with the most plays, in that order

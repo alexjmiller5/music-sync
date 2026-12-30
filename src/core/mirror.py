@@ -33,6 +33,7 @@ SONG_COLS = [
     "new_songs_left_at",
     "play_count",
     "last_played_at",
+    "itunes_play_count",
     "release_reason",
     "deleted_at",
 ]
@@ -230,6 +231,7 @@ def _from_rows(rows, provenance):
             r.get("play_count"),
             r.get("last_played_at"),
             r.get("release_reason"),
+            r.get("itunes_play_count"),
         )
         for r in rows["songs"]
         if not r.get("deleted_at")

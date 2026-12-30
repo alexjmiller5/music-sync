@@ -459,6 +459,14 @@ def _swap(settings, spotify, hub, now, marker, song, old, new, saved) -> bool:
         if archive.get(settings, f"{sorting._prefix(settings)}{a}.json.gz"):
             sorting.enqueue(settings, a, new)
     else:
+        if song.itunes_play_count:
+            held = m.songs[b].itunes_play_count if b in m.songs else None
+            total = song.itunes_play_count + (held or 0)
+            counts = [
+                {"id": a, "itunes_play_count": None},
+                {"id": b, "itunes_play_count": total},
+            ]
+            hub.push("songs", counts)  # one request, so a repeated swap never adds twice
         hub.push("songs", [{"id": a, "liked": 0, "liked_at": None, "new_songs_left_at": stamp}])
         archive.delete(settings, f"{sorting._prefix(settings)}{a}.json.gz")
         sorting.enqueue(settings, b, new)

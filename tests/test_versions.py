@@ -357,6 +357,18 @@ def test_the_earliest_like_wins_when_the_album_was_liked_too(settings):
     assert "like" not in [c[0] for c in spotify.calls]
 
 
+def test_itunes_plays_follow_the_song_to_its_new_recording(settings):
+    album = tr("album", B, "album", "Record")
+    spotify, hub = world([SINGLE, album], {"itunes_play_count": 5})
+    hub.tables["songs"].append(
+        {"id": B, "liked": 0, "first_seen": LIKED_AT, "spotify_ids": [], "itunes_play_count": 2}
+    )
+    versions.enqueue(settings, A, "single")
+    assert go(settings, spotify, hub)["swapped"] == 1
+    assert hub.row("songs", A)["itunes_play_count"] is None
+    assert hub.row("songs", B)["itunes_play_count"] == 7
+
+
 def test_an_unliked_song_is_swapped_without_a_like(settings):
     spotify, hub = world([SINGLE, ALBUM], liked=False)
     versions.enqueue(settings, A, "single")
