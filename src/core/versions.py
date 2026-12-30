@@ -297,6 +297,7 @@ def drain(settings, spotify, hub, now: datetime, deadline: float | None = None, 
             out["checked"] >= PER_TICK
             or (deadline is not None and time.monotonic() > deadline)
             or marker.get("retry_at", "") > sorting._stamp(now)
+            or lane.being_read(settings, now)
         ):
             out["waiting"] += 1
             continue

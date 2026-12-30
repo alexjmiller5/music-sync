@@ -3,6 +3,7 @@
 import gzip
 import hashlib
 import json
+from contextlib import nullcontext
 from dataclasses import asdict
 from datetime import datetime, timezone
 
@@ -183,29 +184,30 @@ def reconcile_run(
             preference_playlists = {pair.playlist_id for pair in settings.playback_preferences}
             audit = (previous or {}).get("availability_checked_on") != today
             try:
-                live = mirror.pull_live(
-                    spotify,
-                    settings.spotify_market,
-                    me,
-                    m,
-                    full=True,
-                    smart_orders={
-                        pid: order
-                        for pid, order in orders.items()
-                        if pid not in preference_playlists
-                    },
-                    availability_audit=audit,
-                    previous_holds=(previous or {}).get("availability_holds", []),
-                    previous_likes=(previous or {}).get("availability_likes", []),
-                    **(
-                        {}
-                        if observed is None
-                        else {
-                            "cache": observed,
-                            "audit_due": spotify_cache.due(now.toordinal()),
-                        }
-                    ),
-                )
+                with lane.reading(settings, now) if observed is not None else nullcontext():
+                    live = mirror.pull_live(
+                        spotify,
+                        settings.spotify_market,
+                        me,
+                        m,
+                        full=True,
+                        smart_orders={
+                            pid: order
+                            for pid, order in orders.items()
+                            if pid not in preference_playlists
+                        },
+                        availability_audit=audit,
+                        previous_holds=(previous or {}).get("availability_holds", []),
+                        previous_likes=(previous or {}).get("availability_likes", []),
+                        **(
+                            {}
+                            if observed is None
+                            else {
+                                "cache": observed,
+                                "audit_due": spotify_cache.due(now.toordinal()),
+                            }
+                        ),
+                    )
             finally:
                 if observed is not None:  # also what a run stopped by a limit has read
                     spotify_cache.save(settings, observed)

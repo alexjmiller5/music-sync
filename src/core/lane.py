@@ -10,7 +10,8 @@ instead of reading thousands of songs again.
 
 import gzip
 import json
-from datetime import datetime, timezone
+from contextlib import contextmanager
+from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
 from core import archive
@@ -35,6 +36,28 @@ def held(settings) -> bool:
         bool(pending.get("intent"))
         or any(op["kind"] in REWRITES for op in pending.get("operations", []))
     )
+
+
+def _reading_key(settings) -> str:
+    return f"music-sync/reading/{settings.workspace}.json.gz"
+
+
+@contextmanager
+def reading(settings, now: datetime):
+    """While a sync reads Spotify: a like that moves partway through spoils its whole read."""
+    _put(settings, _reading_key(settings), {"started_at": now.isoformat()})
+    try:
+        yield
+    finally:
+        archive.delete(settings, _reading_key(settings))
+
+
+def being_read(settings, now: datetime) -> bool:
+    raw = archive.get(settings, _reading_key(settings))
+    # A sync killed mid-read leaves its mark behind, so it only counts for a while.
+    return bool(raw) and now < datetime.fromisoformat(
+        json.loads(gzip.decompress(raw))["started_at"]
+    ) + timedelta(minutes=10)
 
 
 def announce(settings, playlist_id: str) -> str | None:
