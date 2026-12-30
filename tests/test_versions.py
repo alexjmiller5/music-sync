@@ -521,13 +521,13 @@ def test_a_pending_sync_goes_first(settings):
     assert go(settings, spotify, hub)["swapped"] == 1
 
 
-def test_likes_stay_put_while_a_sync_reads_them(settings):
+def test_swaps_wait_for_a_running_sync(settings):
     spotify, hub = world([SINGLE, ALBUM])
     versions.enqueue(settings, A, "single")
-    with lane.reading(settings, NOW):
+    with lane.syncing(settings, NOW):
         assert go(settings, spotify, hub) == {"checked": 0, "swapped": 0, "waiting": 1}
-        # A sync killed mid-read does not hold the queue for good.
-        assert not lane.being_read(settings, NOW + timedelta(minutes=10))
+        # A sync that was killed does not hold the queue for good.
+        assert not lane.sync_running(settings, NOW + timedelta(minutes=15))
     assert go(settings, spotify, hub)["swapped"] == 1
 
 

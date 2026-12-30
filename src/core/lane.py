@@ -38,26 +38,27 @@ def held(settings) -> bool:
     )
 
 
-def _reading_key(settings) -> str:
-    return f"music-sync/reading/{settings.workspace}.json.gz"
+def _syncing_key(settings) -> str:
+    return f"music-sync/syncing/{settings.workspace}.json.gz"
 
 
 @contextmanager
-def reading(settings, now: datetime):
-    """While a sync reads Spotify: a like that moves partway through spoils its whole read."""
-    _put(settings, _reading_key(settings), {"started_at": now.isoformat()})
+def syncing(settings, now: datetime):
+    """Hold album swaps for a whole sync: a like moving mid-read fails it, and each playlist
+    edit makes it plan again, so a long queue of swaps would keep it from ever finishing."""
+    _put(settings, _syncing_key(settings), {"started_at": now.isoformat()})
     try:
         yield
     finally:
-        archive.delete(settings, _reading_key(settings))
+        archive.delete(settings, _syncing_key(settings))
 
 
-def being_read(settings, now: datetime) -> bool:
-    raw = archive.get(settings, _reading_key(settings))
-    # A sync killed mid-read leaves its mark behind, so it only counts for a while.
+def sync_running(settings, now: datetime) -> bool:
+    raw = archive.get(settings, _syncing_key(settings))
+    # A sync that was killed leaves its mark behind, so it only counts for a while.
     return bool(raw) and now < datetime.fromisoformat(
         json.loads(gzip.decompress(raw))["started_at"]
-    ) + timedelta(minutes=10)
+    ) + timedelta(minutes=15)
 
 
 def announce(settings, playlist_id: str) -> str | None:

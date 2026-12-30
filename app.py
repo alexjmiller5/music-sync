@@ -71,9 +71,10 @@ def _send_evidence(settings) -> None:
 
 
 def _run(dry_run: bool, workspace: str = "default", scheduled: bool = False) -> dict:
+    from contextlib import nullcontext
     from datetime import datetime, timezone
 
-    from core import capture_clients, quota, run, workspaces
+    from core import capture_clients, lane, quota, run, workspaces
     from core.config import Settings
 
     settings = workspaces.settings_for(Settings(), workspace)
@@ -93,10 +94,14 @@ def _run(dry_run: bool, workspace: str = "default", scheduled: bool = False) -> 
             }
         if not dry_run:
             _count_plays(settings)
-        for _ in range(3):
-            log = run.reconcile(settings, dry_run=dry_run, deadline=_budget())
-            if log.skipped != [run.OVERTAKEN]:
-                break
+        hold = nullcontext() if dry_run else lane.syncing(settings, datetime.now(timezone.utc))
+        with hold:
+            for _ in range(3):
+                log = run.reconcile(settings, dry_run=dry_run, deadline=_budget())
+                if log.skipped != [run.OVERTAKEN]:
+                    break
+            else:
+                structlog.get_logger().warning("reconcile_overtaken")
     except Exception as exc:
         retry_at = capture_clients.defer_spotify(
             settings, exc, datetime.now(timezone.utc), save=not dry_run

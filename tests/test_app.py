@@ -1459,6 +1459,29 @@ def test_an_overtaken_sync_plans_again_at_once(scheduled):
     assert len(calls) == 5, "it gives up until the next sync"
 
 
+@pytest.mark.parametrize("dry_run", [False, True])
+def test_album_swaps_are_held_until_the_sync_ends_even_when_it_fails(
+    settings, scheduled, monkeypatch, dry_run
+):
+    from datetime import datetime, timezone
+
+    from core import lane, run
+    from core.actions import RunLog
+
+    held = []
+
+    def reconcile(*args, **kwargs):
+        held.append(lane.sync_running(settings, datetime.now(timezone.utc)))
+        if len(held) == 2:
+            raise ValueError("read failed")
+        return RunLog(skipped=[run.OVERTAKEN])
+
+    monkeypatch.setattr(run, "reconcile", reconcile)
+    app._run(dry_run)
+    assert held == [not dry_run] * 2
+    assert not lane.sync_running(settings, datetime.now(timezone.utc))
+
+
 def test_history_is_sent_after_a_sync_and_its_failure_is_not_the_syncs(
     settings, scheduled, monkeypatch
 ):

@@ -50,7 +50,7 @@ def test_incomplete_liked_http_page_stops_before_any_mutation(settings, mocker):
     with pytest.raises(ValueError, match="Spotify pagination"):
         run.reconcile(settings, dry_run=False, spotify=client, hub=object())
     saved = [call.args[1] for call in put.call_args_list]
-    assert all(k.startswith(("music-sync/spotify-cache/", "music-sync/reading/")) for k in saved)
+    assert all(k.startswith("music-sync/spotify-cache/") for k in saved)
     apply.assert_not_called()
     file.assert_not_called()
 
@@ -318,26 +318,6 @@ def test_the_scheduled_run_reuses_unchanged_smart_playlists(settings, mocker):
         "previous_holds": [],
         "previous_likes": [],
     }
-
-
-@pytest.mark.parametrize("dry_run", [False, True])
-def test_likes_are_marked_as_being_read_only_during_the_read(settings, mocker, dry_run):
-    from core import lane
-
-    now, objects, marked = datetime(2026, 9, 8, tzinfo=timezone.utc), {}, []
-    mocker.patch("core.archive.put", side_effect=lambda s, k, data: objects.update({k: data}))
-    mocker.patch("core.archive.get", side_effect=lambda s, k: objects.get(k))
-    mocker.patch("core.archive.delete", side_effect=lambda s, k: objects.pop(k, None))
-    mocker.patch("core.run.mirror.load_mirror", return_value=Mirror({}, {}, {}, [], set()))
-
-    def pull(*a, **kw):
-        marked.append(lane.being_read(settings, now))
-        raise ValueError("read failed")
-
-    mocker.patch("core.run.mirror.pull_live", side_effect=pull)
-    with pytest.raises(ValueError, match="read failed"):
-        run.reconcile(settings, dry_run=dry_run, now=now, spotify=LiveSpotify(), hub=FailingHub())
-    assert marked == [not dry_run] and not lane.being_read(settings, now)
 
 
 @pytest.mark.parametrize("mode", ["snapshot_changed", "interrupted", "success"])

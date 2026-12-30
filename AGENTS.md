@@ -20,8 +20,9 @@ runs in tests, locally, or on any future platform.
   edit, then checks for a pending sync that rewrites playlists; the sync retains its
   pending intent, then checks for edits newer than its observation. One of them always
   steps back: a held song waits, an overtaken sync plans again. Never add a Spotify
-  playlist write to either lane outside that order. While a sync reads Spotify, album
-  swaps wait (`lane.reading`): a like count that moves mid-read fails the whole sync.
+  playlist write to either lane outside that order. Album swaps wait
+  for a running sync (`lane.syncing`): a like count that moves mid-read fails it, and
+  every swap makes it plan again.
 - **Sorting** (`core/sorting.py`): capture leaves a marker per song under
   `music-sync/sort-queue/`; the live lane looks up its genres and year, evaluates the
   same rules and adds it on top of every match. A rule that needs a genre or year waits
