@@ -1,6 +1,7 @@
 """Album versions of liked songs (operator tool; core/versions.py).
 
     uv run scripts/versions.py scan [--restart]        # look up the library, or continue
+    uv run scripts/versions.py scan --recheck          # look the proposed swaps up again
     uv run scripts/versions.py report                  # the proposed swaps, as JSON
     uv run scripts/versions.py pick <isrc> <track id>  # use this copy
     uv run scripts/versions.py pick <isrc> keep        # keep the copy in use
@@ -22,8 +23,8 @@ def remote(name: str, *args, **kwargs):
 
 def main(argv: list[str]) -> int:
     match argv:
-        case ["scan", *rest] if rest in ([], ["--restart"]):
-            out = remote("version_scan", restart=bool(rest))
+        case ["scan", *rest] if rest in ([], ["--restart"], ["--recheck"]):
+            out = remote("version_scan", **{flag[2:]: True for flag in rest})
         case ["report"]:
             out = remote("worker", "versions", {"action": "report"})
         case ["pick", isrc, choice]:

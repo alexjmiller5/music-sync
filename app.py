@@ -984,7 +984,7 @@ def _versions(body: dict):
 
 @app.function(image=image, secrets=secrets, max_containers=1, timeout=WORKER_TIMEOUT, region=REGION)
 @modal.concurrent(max_inputs=1)
-def version_scan(restart: bool = False, workspace: str = "default"):
+def version_scan(restart: bool = False, recheck: bool = False, workspace: str = "default"):
     """Looks up the liked songs that are not on an album, beside both lanes: it reads
     Spotify through the web route only and writes nothing there. Run again to continue."""
     from datetime import datetime, timezone
@@ -1001,6 +1001,7 @@ def version_scan(restart: bool = False, workspace: str = "default"):
         datetime.now(timezone.utc),
         _budget(),
         restart=restart,
+        recheck=recheck,
         may_read=lambda: quota.web_open(settings, datetime.now(timezone.utc)),
     )
 

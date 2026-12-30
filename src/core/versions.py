@@ -26,6 +26,7 @@ from core.model import Live
 
 log = structlog.get_logger()
 CLOSE_MS = 2000
+SAME_MS = 5000  # one recording is often listed a few seconds apart on two releases
 TYPES = ("album", "special edition", "ep", "single", "compilation")
 MAX_ATTEMPTS = 8
 PER_TICK = 20  # so a Shazam never waits long behind a cleanup
@@ -40,11 +41,12 @@ ALBUM, NONE, ASK, PICK = (
     "your pick",
 )
 _COLLECTION = re.compile(
-    r"\b(hits|(?:very )?best of|anthology|essentials?|collection|rarities|b-sides|singles"
+    r"\b(hits|greatest|mixed by|(?:very )?best of|anthology|essentials?|collection|rarities|b-sides|singles"
     r"|now that'?s what)\b",
     re.I,
 )
 _OTHER = re.compile(r"\b(remix(?:es|ed)?|live|karaoke|tribute|instrumentals?|acoustic)\b", re.I)
+_REMIXES = re.compile(r"\b(remix(?:es|ed)?|sped up|slowed)\b", re.I)
 _CUT = re.compile(
     r"\s*[-(\[]\s*(?:(?:radio|single|short|album|video)\s+(?:edit|mix|cut)|edit)\s*[)\]]?\s*$", re.I
 )
@@ -56,16 +58,21 @@ _CUT = re.compile(
 def release_type(track: dict) -> str:
     album = track.get("album") or {}
     kind, name = album.get("album_type"), album.get("name") or ""
-    by = {a["name"].casefold() for a in album.get("artists") or [] if a.get("name")}
     # An album by none of the song's artists is a sampler, whatever Spotify calls it.
-    others = by and not by & {
-        a["name"].casefold() for a in track.get("artists") or [] if a.get("name")
-    }
+    others = _by_others(track, album)
     if kind == "compilation" or (kind == "album" and (others or _COLLECTION.search(name))):
         return "compilation"
     if kind == "album":
         return "special edition" if EDITION.search(name) else "album"
     return "ep" if album.get("ep") else "single"
+
+
+def _by_others(track: dict, album: dict) -> bool:
+    by, own = (
+        {a["name"].casefold() for a in x.get("artists") or [] if a.get("name")}
+        for x in (album, track)
+    )
+    return bool(by) and not by & own
 
 
 def _isrc(track: dict) -> str | None:
@@ -93,6 +100,7 @@ def choose(track: dict, candidates: list[dict]) -> tuple[str, dict | None]:
     """("swap", copy) to use instead, ("ask", copy) when the album version's length
     differs, or ("keep", None)."""
     own, isrc = TYPES.index(release_type(track)), _isrc(track)
+    released = (track["album"].get("release_date") or "")[:4]
     swaps, asks = [], []
     for other in candidates:
         rank = TYPES.index(release_type(other))
@@ -101,11 +109,15 @@ def choose(track: dict, candidates: list[dict]) -> tuple[str, dict | None]:
             or not _isrc(other)
             or other.get("is_playable") is False
             or other.get("id") == track.get("id")
+            or (_REMIXES.search(other["album"]["name"]) and not _REMIXES.search(other["name"]))
         ):
             continue
         gap = _gap(track, other)
         year = (other["album"].get("release_date") or "9999")[:4]
-        same = _isrc(other) == isrc
+        # What came out after a compilation is not where its song is from; an edition may be.
+        if own == 4 and rank != 1 and released and released < year < "9999":
+            continue
+        same = _isrc(other) == isrc and (gap or 0) <= SAME_MS
         key = (rank, not same, year, gap or 0, other["id"])
         if same:
             swaps.append((key, other))
@@ -113,6 +125,7 @@ def choose(track: dict, candidates: list[dict]) -> tuple[str, dict | None]:
             rank == 0
             and own > 1
             and _song(other) == _song(track)
+            and not _by_others(track, other["album"])
             and not _OTHER.search(other["album"]["name"])
             and (_title(other) == other["name"] or _title(track) != track["name"])
         ):
@@ -572,11 +585,23 @@ def report(settings) -> dict | None:
 
 
 def scan(
-    settings, spotify, hub, now: datetime, deadline: float, *, restart=False, may_read=lambda: True
+    settings,
+    spotify,
+    hub,
+    now: datetime,
+    deadline: float,
+    *,
+    restart=False,
+    recheck=False,
+    may_read=lambda: True,
 ) -> dict:
     """Look up every liked song that is not on an album. Reads Spotify, records the type and
-    reason in Soma and keeps the proposed swaps for the owner; changes nothing in Spotify."""
+    reason in Soma and keeps the proposed swaps for the owner; changes nothing in Spotify.
+    `recheck` looks the proposed ones up again, after a rule changed."""
     state = None if restart else report(settings)
+    if state and recheck:
+        state["pending"] += [f["from"]["track_id"] for f in state["found"]]
+        state["found"] = []
     if state is None:
         tracks = [
             r.get("track") or r.get("item") for r in spotify_cache.load(settings).get("liked") or []

@@ -51,6 +51,8 @@ ALBUM = tr("album", kind="album", album="Record")
         ("album", "Record (2011 Remaster)", "special edition"),
         ("album", "Greatest Hits", "compilation"),
         ("album", "Super Hits", "compilation"),
+        ("album", "The Greatest Relaxing Pieces", "compilation"),
+        ("album", "15 Years, Mixed by Someone", "compilation"),
         ("compilation", "Summer", "compilation"),
         ("ep", "Four Songs", "ep"),
         ("single", "Song", "single"),
@@ -69,8 +71,14 @@ def test_release_type(kind, album, expected):
         ([tr("comp", kind="compilation")], "keep", None),
         ([tr("dlx", kind="album", album="Record (Deluxe)"), ALBUM], "swap", "album"),
         ([tr("dlx", kind="album", album="Record (Deluxe)")], "swap", "dlx"),
-        # The same recording counts whatever its listed length.
-        ([tr("album", kind="album", album="Record", ms=260_000)], "swap", "album"),
+        # Copies of one recording may be listed a few seconds apart; a shared code on
+        # something longer is not the same recording.
+        ([tr("album", kind="album", album="Record", ms=205_000)], "swap", "album"),
+        ([tr("album", kind="album", album="Record", ms=205_001)], "ask", "album"),
+        ([tr("ep", kind="ep", ms=260_000)], "keep", None),
+        # A release of remixes is not a better home for the original.
+        ([tr("ep", kind="ep", album="Song (Remixes)")], "keep", None),
+        ([tr("fast", kind="album", album="Song (Sped Up)")], "keep", None),
         ([tr("twin"), tr("older", year=1990)], "keep", None),
         ([tr("old", B, "album", "R", year=1990), ALBUM], "swap", "album"),
         # Another recording: within two seconds, then not.
@@ -114,6 +122,34 @@ def test_an_album_by_other_artists_is_a_compilation():
     for artists, kind in (("Various Artists", "compilation"), ("ARTIST", "album"), (None, "album")):
         sampler["album"]["artists"] = [{"name": artists}] if artists else []
         assert versions.release_type(sampler) == kind
+
+
+def test_an_album_newer_than_the_compilation_is_not_the_original():
+    hits = tr("hits", kind="compilation", album="Summer", year=2000)
+    later = tr("later", kind="album", album="Tribute Show", year=2001)
+    same_year = tr("first", kind="album", album="Record", year=2000)
+    reissue = tr("dlx", kind="album", album="Record (Deluxe)", year=2020)
+    undated = tr("undated", kind="album", album="Record")
+    undated["album"]["release_date"] = None
+    assert versions.choose(hits, [later]) == ("keep", None)
+    for other in (same_year, reissue, undated):
+        assert versions.choose(hits, [later, other]) == ("swap", other)
+    assert versions.choose(tr("s", year=2000), [later]) == ("swap", later)
+
+
+def test_a_remix_moves_to_its_remix_release():
+    track = tr("one", name="Song - Remix")
+    release = tr("all", kind="ep", album="Song (Remixes)", name="Song - Remix")
+    assert versions.choose(track, [release]) == ("swap", release)
+
+
+def test_another_recording_on_someone_elses_album_is_not_the_album_version():
+    band = [{"name": "Artist"}, {"name": "Marching Band"}]
+    cover = tr("cover", B, "album", "Season", artists=band)
+    cover["album"]["artists"] = [{"name": "Marching Band"}]
+    assert versions.choose(SINGLE, [cover]) == ("keep", None)
+    cover["album"]["artists"] = [{"name": "ARTIST"}]
+    assert versions.choose(SINGLE, [cover]) == ("swap", cover)
 
 
 def test_a_radio_cut_on_an_album_does_not_replace_the_full_song():
@@ -561,9 +597,13 @@ def test_the_library_scan_proposes_and_changes_nothing_in_spotify(settings):
         ("swap", "single", "album"),
         ("ask", "radio", "far"),
     ]
+    del spotify.tracks["far"]  # looking again replaces the proposals, and only those
+    out = versions.scan(settings, spotify, hub, NOW, float("inf"), recheck=True)
+    assert out == {"pending": 0, "found": 1, "kept": 3}
+    assert [f["from"]["track_id"] for f in versions.report(settings)["found"]] == ["single"]
     assert spotify.calls == []
     reasons = {r["id"]: r["release_reason"] for r in hub.tables["songs"]}
-    assert reasons == dict(zip(ids, [versions.ASK, versions.ASK, versions.NONE, versions.ALBUM]))
+    assert reasons == dict(zip(ids, [versions.ASK, versions.NONE, versions.NONE, versions.ALBUM]))
 
 
 def test_the_first_sync_leaves_yesterdays_songs_to_the_owner(settings):

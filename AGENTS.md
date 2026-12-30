@@ -30,11 +30,12 @@ runs in tests, locally, or on any future platform.
   every song: album, special edition, EP, single, compilation, in that order. Every way in
   leaves a marker under `music-sync/version-queue/`: Shazams and likes from capture; from
   the sync, new likes and curated songs, songs agents added, and once a month recent
-  releases that had no album yet. The live lane looks each up. The same ISRC, or the same
-  song on a regular album within two seconds, is swapped without asking: archive the state,
+  releases that had no album yet. The live lane looks each up. The same ISRC (listed
+  within five seconds), or the same song on a regular album within two seconds, is swapped without asking: archive the state,
   like the new copy, replace it in place in playlists, then unlike the old copy. A longer
   or shorter album version becomes one Soma review task. Remixes, live and acoustic takes
-  never match. The original like date is kept (`versions.carry`), and a like whose outcome
+  never match, nor do samplers, remix releases, or an album newer than the compilation
+  the song came from. The original like date is kept (`versions.carry`), and a like whose outcome
   is unknown is never sent again. Shazam history stays on the recording that was heard.
   `songs.release_type` / `release_reason` record the result. Owner answers and
   `playback_preferences` pairs always win. The existing library changes only through
