@@ -42,7 +42,7 @@ ALBUM, NONE, ASK, PICK = (
 )
 _COLLECTION = re.compile(
     r"\b(hits|greatest|mixed by|(?:very )?best of|anthology|essentials?|collection|rarities|b-sides|singles"
-    r"|now that'?s what)\b",
+    r"|most requested|now that'?s what)\b",
     re.I,
 )
 _OTHER = re.compile(r"\b(remix(?:es|ed)?|live|karaoke|tribute|instrumentals?|acoustic)\b", re.I)

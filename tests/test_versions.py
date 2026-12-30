@@ -51,6 +51,7 @@ ALBUM = tr("album", kind="album", album="Record")
         ("album", "Record (2011 Remaster)", "special edition"),
         ("album", "Greatest Hits", "compilation"),
         ("album", "Super Hits", "compilation"),
+        ("album", "16 Most Requested Songs", "compilation"),
         ("album", "The Greatest Relaxing Pieces", "compilation"),
         ("album", "15 Years, Mixed by Someone", "compilation"),
         ("compilation", "Summer", "compilation"),
