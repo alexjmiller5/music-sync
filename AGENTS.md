@@ -37,7 +37,8 @@ runs in tests, locally, or on any future platform.
   never match, nor do samplers, remix releases, or an album newer than the compilation
   the song came from. The original like date is kept (`versions.carry`), and a like whose outcome
   is unknown is never sent again. Shazam history stays on the recording that was heard.
-  `songs.release_type` / `release_reason` record the result. Owner answers and
+  `songs.release_type` / `release_reason` record the result, and a song an agent added gets
+  its title, artists and album here, since the sync only describes liked and playlist songs. Owner answers and
   `playback_preferences` pairs always win. The existing library changes only through
   `just versions scan`, `report`, then `picks` with what the owner approved.
 - **Soma first** (`core/capture.py`): a delivery saves the song, its Shazam or like and

@@ -420,6 +420,28 @@ def test_no_album_version_is_recorded(settings):
     assert spotify.calls == []
 
 
+def test_a_song_an_agent_added_gets_its_name_even_when_nothing_is_swapped(settings, raw):
+    spotify, hub = world([tr("lone", A, name="Lone")], {"spotify_ids": ["lone"]}, (), liked=False)
+    versions.enqueue(settings, A, "lone")
+    go(settings, spotify, hub)
+    row = hub.row("songs", A)
+    assert (row["title"], row["artists"], row["album"]) == ("Lone", ["Artist"], "Song")
+    assert row["liked"] == 0 and row["release_reason"] == "no album version found"
+    ((_, data),) = raw.items()  # what the name was read from
+    assert json.loads(gzip.decompress(data))["resolved_track"]["id"] == "lone"
+    versions.enqueue(settings, A, "lone")
+    go(settings, spotify, hub)
+    assert len(raw) == 1  # a named song is left alone
+
+
+def test_a_nameless_song_is_marked_again_though_it_was_checked(settings):
+    versions._remember(settings, "since", {"at": "2026-12-01T00:00:00.000Z"})
+    new = "2026-12-29T00:00:00.000Z"
+    m = catalog(Song(A, 0, None, new, ["a"]), Song(B, 0, None, new, ["b"], title="Named"))
+    versions._remember(settings, "checked", {A: new, B: new})
+    assert versions.arrivals(settings, None, live_with(), m, set(), NOW, False) == [[A, "a"]]
+
+
 def test_an_unplayable_album_copy_is_passed_over(settings):
     gone = {**ALBUM, "is_playable": False}
     spotify, _ = world([SINGLE, gone, tr("ep", kind="ep")])
@@ -558,7 +580,7 @@ def test_a_sync_marks_only_what_is_new(settings):
     m = catalog(
         Song(A, 1, old, old, ["a"]),
         Song(B, 0, None, old, ["b"]),
-        Song(C, 0, None, "2026-12-29T00:00:00.000Z", ["c"]),  # an agent's row
+        Song(C, 0, None, "2026-12-29T00:00:00.000Z", ["c"], title="C"),  # an agent's row
     )
     live = live_with((A, "a"), (B, "b"))
     previous = {"baseline": {"liked": [A], "curated": []}}

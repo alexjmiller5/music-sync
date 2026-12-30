@@ -259,7 +259,9 @@ def arrivals(settings, previous: dict | None, live, m, members, now, audit: bool
     if not state["since"]:  # the library from before is the owner's to decide (scan)
         _remember(settings, "since", {"at": sorting._stamp(now)})
     since = max(sorting._stamp(now - RECENT), state["since"].get("at", sorting._stamp(now)))
-    fresh |= {i for i, s in m.songs.items() if i not in checked and s.first_seen >= since}
+    fresh |= {
+        i for i, s in m.songs.items() if s.first_seen >= since and (i not in checked or not s.title)
+    }
     if audit:
         due = sorted(
             (at, i)
@@ -358,6 +360,8 @@ def _check(settings, spotify, hub, now, marker, saved, ask) -> str | None:
             return None
     elif verdict == "ask" and ask:
         ask(question(song, old, new))
+    if verdict != "swap" and not song.title and _isrc(old) == isrc:
+        _name(settings, hub, now, m, old)
     used = new if verdict == "swap" else old
     hub.push(
         "songs",
@@ -365,6 +369,23 @@ def _check(settings, spotify, hub, now, marker, saved, ask) -> str | None:
     )
     _remember(settings, "checked", {i: sorting._stamp(now) for i in {isrc, _isrc(used) or isrc}})
     return "swapped" if verdict == "swap" else "kept"
+
+
+def _name(settings, hub, now, m, track) -> None:
+    """Save the facts of a song an agent added: the sync only describes liked songs and
+    songs in a playlist."""
+    source_ref = f"raw/spotify-capture/{now.strftime('%Y-%m-%dT%H%M%S')}-{uuid4().hex}.json.gz"
+    seen = {"source": "added_song", "resolved_track": track, "market": settings.spotify_market}
+    archive.put(settings, source_ref, gzip.compress(json.dumps(seen).encode()))
+    observed = metadata.observation_actions(
+        m,
+        Live({}, {}, {}, [mirror.item_from_raw({"track": track})]),
+        now,
+        source_ref=source_ref,
+        market=settings.spotify_market,
+    )
+    hub.push("songs", [a.row for a in observed if a.kind == "upsert_song"])
+    hub.push("provenance", [a.row for a in observed if a.kind == "edge"])
 
 
 # --- swapping a copy ----------------------------------------------------------------
