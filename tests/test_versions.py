@@ -357,6 +357,21 @@ def test_the_earliest_like_wins_when_the_album_was_liked_too(settings):
     assert "like" not in [c[0] for c in spotify.calls]
 
 
+def test_a_pick_already_liked_beside_the_old_copy_replaces_it_and_keeps_the_first_like(settings):
+    tid = "4uLU6hMCjMI75M1A2tKUQC"
+    album = tr(tid, kind="album", album="Record")
+    spotify, hub = world([SINGLE, album], {"liked_at": SWAP_AT, "spotify_ids": [tid, "single"]})
+    spotify.liked.insert(0, {"added_at": SWAP_AT, "track": album})
+    spotify_cache.save(settings, {"liked": spotify.liked})
+    versions.decide(settings, hub, {A: tid})
+    assert go(settings, spotify, hub)["swapped"] == 1
+    assert [r["track"]["id"] for r in spotify.liked] == [tid]
+    assert spotify.playlists["CUR"] == ["other", tid]
+    assert "like" not in [c[0] for c in spotify.calls]
+    kept = versions.load(settings)["kept"]
+    assert versions.own_like(kept, tid, SWAP_AT) == "2026-12-01T00:00:00Z"
+
+
 def test_itunes_plays_follow_the_song_to_its_new_recording(settings):
     album = tr("album", B, "album", "Record")
     spotify, hub = world([SINGLE, album], {"itunes_play_count": 5})

@@ -401,7 +401,14 @@ def _saved_at(spotify, market, track_id) -> str | None:
 def _like(settings, spotify, marker, song, new, saved) -> bool:
     """Like the new copy and see it in the library. An attempt whose outcome is unknown is
     never repeated; the old copy then simply stays."""
-    if new["id"] in saved or marker.get("liked"):
+    if new["id"] in saved:  # both copies were liked: the first like counts
+        at = saved[new["id"]]
+        dates = (at, song.liked_at, saved.get(marker["track_id"]))
+        first = min(filter(None, dates), key=new_songs.at)
+        if first != at:
+            _remember(settings, "kept", {new["id"]: {"at": at, "liked_at": first}})
+        return True
+    if marker.get("liked"):
         return True
     at = _saved_at(spotify, settings.spotify_market, new["id"])
     if at is None:
@@ -585,12 +592,14 @@ def decide(settings, hub, answers: dict[str, str]) -> dict:
     )
     if unknown or bad:
         raise ValueError(f"unknown songs {unknown}, invalid track IDs {bad}")
+    # The copy to replace, also when the chosen one is already liked beside it.
     current = {
         _isrc(t): t["id"]
         for t in (
             r.get("track") or r.get("item")
             for r in reversed(spotify_cache.load(settings).get("liked") or [])
         )
+        if t["id"] != answers.get(_isrc(t))
     }
     _remember(settings, "picks", answers)
     for n, isrc in enumerate(answers):
