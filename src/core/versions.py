@@ -356,18 +356,16 @@ def _check(settings, spotify, hub, now, marker, saved, ask) -> str | None:
         verdict, new = find(spotify, market, old)
         kind = release_type(new if verdict == "swap" else old)
         reason = ASK if verdict == "ask" else ALBUM if kind in TYPES[:2] else NONE
+    used = new if verdict == "swap" else old
+    label = {"release_type": release_type(used), "release_reason": reason}
     if verdict == "swap" and new["id"] != old["id"]:
-        if not _swap(settings, spotify, hub, now, marker, song, old, new, saved):
+        if not _swap(settings, spotify, hub, now, marker, song, old, new, saved, label):
             return None
     elif verdict == "ask" and ask:
         ask(question(song, old, new))
     if verdict != "swap" and not song.title and _isrc(old) == isrc:
         _name(settings, hub, now, m, old)
-    used = new if verdict == "swap" else old
-    hub.push(
-        "songs",
-        [{"id": _isrc(used) or isrc, "release_type": release_type(used), "release_reason": reason}],
-    )
+    hub.push("songs", [{"id": _isrc(used) or isrc, **label}])
     _remember(settings, "checked", {i: sorting._stamp(now) for i in {isrc, _isrc(used) or isrc}})
     return "swapped" if verdict == "swap" else "kept"
 
@@ -431,7 +429,7 @@ def _like(settings, spotify, marker, song, new, saved) -> bool:
     return True
 
 
-def _swap(settings, spotify, hub, now, marker, song, old, new, saved) -> bool:
+def _swap(settings, spotify, hub, now, marker, song, old, new, saved, label) -> bool:
     """Every step can be repeated, so an interrupted swap continues where it stopped.
     shortcut: what was unliked since the last hourly sync still counts as liked."""
     a, b, stamp = song.id, _isrc(new), sorting._stamp(now)
@@ -461,7 +459,7 @@ def _swap(settings, spotify, hub, now, marker, song, old, new, saved) -> bool:
     archive.put(settings, source_ref, gzip.compress(json.dumps(before).encode()))
     if song.liked and not _like(settings, spotify, marker, song, new, saved):
         return False
-    _describe(settings, hub, now, m, song, new, source_ref)
+    _describe(settings, hub, now, m, song, new, source_ref, label)
     for pid, held in uris.items():
         if lane.announce(settings, pid) is None:
             return False
@@ -503,7 +501,7 @@ def _swap(settings, spotify, hub, now, marker, song, old, new, saved) -> bool:
     return True
 
 
-def _describe(settings, hub, now, m, song, new, source_ref) -> None:
+def _describe(settings, hub, now, m, song, new, source_ref, label) -> None:
     """Save the album copy's facts. Another recording takes the song's place: its like date
     and when it came your way. The Shazams stay on the recording that was heard."""
     b, stamp = _isrc(new), sorting._stamp(now)
@@ -524,7 +522,8 @@ def _describe(settings, hub, now, m, song, new, source_ref) -> None:
         came = [d for d in (song.shazam_last_at, song.found_at, known and known.found_at) if d]
         if came:
             row["found_at"] = max(came, key=new_songs.at)
-    hub.push("songs", [row])
+    # The label goes along: Soma silently drops a later write its own enrichment overtook.
+    hub.push("songs", [row | label])
     if known is None:
         origin = (
             "liked" if song.liked else next((p for p, i in m.memberships if i == song.id), song.id)

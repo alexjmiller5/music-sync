@@ -373,6 +373,21 @@ def test_a_pick_already_liked_beside_the_old_copy_replaces_it_and_keeps_the_firs
     assert versions.own_like(kept, tid, SWAP_AT) == "2026-12-01T00:00:00Z"
 
 
+def test_a_swap_is_labelled_even_when_soma_drops_the_last_write(settings, monkeypatch):
+    spotify, hub = world([SINGLE, ALBUM])
+    push = hub.push
+
+    def drop(table, rows):
+        alone = {"id", "release_type", "release_reason"}
+        return None if any(set(r) == alone for r in rows) else push(table, rows)
+
+    monkeypatch.setattr(hub, "push", drop)
+    versions.enqueue(settings, A, "single")
+    assert go(settings, spotify, hub)["swapped"] == 1
+    row = hub.row("songs", A)
+    assert (row["release_type"], row["release_reason"]) == ("album", "album version")
+
+
 def test_itunes_plays_follow_the_song_to_its_new_recording(settings):
     album = tr("album", B, "album", "Record")
     spotify, hub = world([SINGLE, album], {"itunes_play_count": 5})
