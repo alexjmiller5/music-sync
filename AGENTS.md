@@ -390,7 +390,7 @@ runs in tests, locally, or on any future platform.
   songs without one follow, newest `first_seen` first, then ISRC. Membership
   rules with `latest_likes: N` instead select at most N liked songs with known
   like dates after all filters, ordered by actual like instant then ISRC,
-  descending. `most_played: N` does the same by play count. Rule references reuse that
+  descending. `most_played: N` does the same by total play count. Rule references reuse that
   capped set.
   Other smart playlists keep came-your-way ordering. Membership
   (rule, pinned/expiry, duplicate guard) is decided exactly as before. When the
@@ -521,7 +521,8 @@ runs in tests, locally, or on any future platform.
   writes it (it moves with the song), and the Soma view `song_plays` adds the two.
   `plays.same_song` decides which versions count together; the total sits on one row, so a
   song never appears twice in a `most_played` playlist.
-- `most_played: N` in a rule keeps the N liked matches with the most plays, in that order
+- `most_played: N` in a rule keeps the N liked matches with the most total plays
+  (`play_count` plus `itunes_play_count`), in that order
   (ties by ISRC, descending). The live lane never places a song by such a rule.
 - Never retain an export's IP addresses: `plays.export_records` drops them.
 

@@ -57,7 +57,8 @@ song AS MATERIALIZED (
   -- your own find. Only a song with neither stands at its like, and a like on or after
   -- the song entered a curated playlist does not count.
   SELECT s.id, s.liked, s.liked_at, s.first_year, s.deezer_genres, s.mb_tags, s.artists, s.first_seen,
-         s.spotify_ids, s.new_songs_left_at, s.play_count,
+         s.spotify_ids, s.new_songs_left_at,
+         coalesce(s.play_count, 0) + coalesce(s.itunes_play_count, 0) AS total_plays,
          coalesce(nullif(max(coalesce(julianday(s.shazam_last_at), 0),
                              coalesce(julianday(s.found_at), 0)), 0),
                   CASE WHEN s.liked = 1 AND s.liked_at IS NOT NULL
@@ -71,7 +72,7 @@ own AS MATERIALIZED (
   -- score: what a capped rule keeps the most of, null for a song it cannot hold.
   SELECT r.pid, s.id AS sid, r.cap,
          CASE WHEN s.liked IS NOT 1 THEN NULL
-              WHEN r.plays IS NOT NULL THEN nullif(s.play_count, 0)
+              WHEN r.plays IS NOT NULL THEN nullif(s.total_plays, 0)
               ELSE julianday(s.liked_at) END AS score
   FROM rule r JOIN song s
   WHERE r.arrivals IS NULL
@@ -120,7 +121,7 @@ own AS MATERIALIZED (
                     WHERE h.pid = r.pid AND h.k = 'captured' AND h.sid = s.id))
 ),
 -- A "latest N likes" rule keeps the N most recently liked of its matches, a "most
--- played" rule the N liked songs with the most plays. m0, m1 and m2
+-- played" rule the N liked songs with the most plays, Spotify and iTunes together. m0, m1 and m2
 -- are the matches with references resolved zero, one and two levels deep.
 m0 AS MATERIALIZED (
   SELECT pid, sid FROM (
@@ -158,7 +159,7 @@ ruled AS (
   -- likes rule by like time, a most played rule by plays); songs with no such time follow, newest catalogued first.
   SELECT m.pid, m.sid,
          row_number() OVER (PARTITION BY m.pid ORDER BY
-           CASE WHEN r.plays IS NOT NULL THEN s.play_count
+           CASE WHEN r.plays IS NOT NULL THEN s.total_plays
                 WHEN r.cap IS NOT NULL THEN julianday(s.liked_at) ELSE s.came END DESC NULLS LAST,
            CASE WHEN r.cap IS NULL AND s.came IS NULL THEN s.first_seen END DESC,
            CASE WHEN r.cap IS NULL AND s.came IS NULL THEN s.id END ASC,

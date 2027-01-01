@@ -232,7 +232,7 @@ def load_sqlite(
         CREATE TABLE songs (id TEXT PRIMARY KEY, liked INT, liked_at TEXT, first_year INT,
             deezer_genres TEXT, mb_tags TEXT, artists TEXT, first_seen TEXT, spotify_ids TEXT,
             shazam_last_at TEXT, found_at TEXT, new_songs_left_at TEXT, play_count INT,
-            deleted_at TEXT);
+            itunes_play_count INT, deleted_at TEXT);
         CREATE TABLE playlist_songs (id TEXT, playlist_id TEXT, song_id TEXT, added_at TEXT, deleted_at TEXT);
         CREATE TABLE provenance (to_kind TEXT, to_ref TEXT, rel TEXT, from_kind TEXT, deleted_at TEXT);
     """)
@@ -244,7 +244,7 @@ def load_sqlite(
         ],
     )
     db.executemany(
-        "INSERT INTO songs VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,NULL)",
+        "INSERT INTO songs VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,NULL)",
         [
             (
                 s.id,
@@ -262,6 +262,7 @@ def load_sqlite(
                 s.found_at,
                 s.new_songs_left_at,
                 s.play_count,
+                s.itunes_play_count,
             )
             for s in mirror.songs.values()
         ],

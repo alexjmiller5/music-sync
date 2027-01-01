@@ -2,7 +2,8 @@
 
 Its own part of the app. Collecting only ever appends to the Soma stream `spotify_plays`
 and keeps a tally in the recovery bucket; the playlists see nothing but the counts this
-puts on the songs rows (`play_count`, `last_played_at`), which a `most_played` rule reads.
+puts on the songs rows (`play_count`, `last_played_at`). A `most_played` rule ranks by
+`play_count` plus the old iTunes plays.
 
 The tally has two halves. `export` is the last Spotify export loaded, counted per track,
 and is the whole truth up to its `end`. `recent` is every play collected since, one row

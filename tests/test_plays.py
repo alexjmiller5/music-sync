@@ -209,6 +209,20 @@ def test_most_played_holds_the_top_liked_songs_in_order():
     assert "10 most played" in rules.describe(rule, "d")
 
 
+def test_most_played_ranks_by_spotify_and_itunes_plays_together():
+    held = songs(
+        song("A", "a", play_count=5, itunes_play_count=10),
+        song("B", "b", play_count=9),
+        song("C", "c", itunes_play_count=12),
+        song("N", "n", play_count=0, itunes_play_count=0),
+    )
+    p = Playlist("R", "Most played", "smart", {"v": 1, "most_played": 10}, None, None, 1, None)
+    m = Mirror(held, {"R": p}, {}, [], set())
+    assert rules.ranked(m, {})["R"] == ["A", "C", "B"]
+    p.rule["most_played"] = 2
+    assert rules.ranked(m, {})["R"] == ["A", "C"]
+
+
 @pytest.mark.parametrize("bad", [{"most_played": 0}, {"most_played": True}, {"most_played": "5"}])
 def test_most_played_is_a_positive_integer_alone_among_caps(bad):
     with pytest.raises(rules.RuleError, match="most_played"):

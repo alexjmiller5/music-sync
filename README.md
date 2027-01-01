@@ -459,7 +459,7 @@ one. Rules are JSON v1 over liked songs (`first_year`, `deezer_genres_any`,
 integer cap applied after the other filters, using known like timestamps newest
 first with descending ISRC ties. For example, `{"v":1,"latest_likes":100}` selects
 the latest 100 liked recordings; it excludes songs whose like date is unknown.
-`most_played` is the same kind of cap by play count, most played first (see Listening
+`most_played` is the same kind of cap by Spotify plus old iTunes plays, most played first (see Listening
 history), and cannot be combined with `latest_likes`.
 Referenced rules retain their caps. Other smart rules keep came-your-way ordering.
 Spotify's Web API may list a playlist it
