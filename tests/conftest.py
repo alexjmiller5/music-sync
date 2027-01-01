@@ -1,3 +1,6 @@
+import gzip
+from functools import partial
+
 import pytest
 from cryptography.fernet import Fernet
 
@@ -19,6 +22,12 @@ def settings():
         # Workspace secrets are encrypted at rest; each test gets a fresh key.
         workspace_secret_key=Fernet.generate_key().decode(),
     )
+
+
+@pytest.fixture(autouse=True)
+def fixed_gzip_time(monkeypatch):
+    """A gzip header holds the second it was written, which would fail byte comparisons at random."""
+    monkeypatch.setattr(gzip, "compress", partial(gzip.compress, mtime=0))
 
 
 @pytest.fixture(autouse=True)
